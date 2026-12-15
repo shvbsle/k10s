@@ -8,6 +8,7 @@ pub mod fleet;
 pub mod generic;
 pub mod logs;
 pub mod network;
+pub mod node;
 pub mod pods;
 pub mod resource;
 pub mod workloads;
