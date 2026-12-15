@@ -34,7 +34,8 @@ struct Entry {
 enum Mode {
     Normal,
     Command(String),
-    Help,
+    /// Help modal, scrolled down this many lines.
+    Help(u16),
     Confirm(Confirm),
 }
 
@@ -221,8 +222,15 @@ impl App {
             return None;
         }
         match std::mem::replace(&mut self.mode, Mode::Normal) {
-            Mode::Help => {
-                // Any key closes help.
+            Mode::Help(top) => {
+                // j/k scroll when it doesn't fit; any other key closes.
+                match key.code {
+                    KeyCode::Char('j') | KeyCode::Down => self.mode = Mode::Help(top + 1),
+                    KeyCode::Char('k') | KeyCode::Up => {
+                        self.mode = Mode::Help(top.saturating_sub(1))
+                    }
+                    _ => {}
+                }
                 return None;
             }
             Mode::Confirm(c) => {
@@ -247,7 +255,7 @@ impl App {
                     return None;
                 }
                 KeyCode::Char('?') => {
-                    self.mode = Mode::Help;
+                    self.mode = Mode::Help(0);
                     return None;
                 }
                 KeyCode::Char('q') => {
@@ -467,7 +475,7 @@ impl App {
         }
         self.draw_footer(f, footer);
         match &self.mode {
-            Mode::Help => self.draw_help(f, body),
+            Mode::Help(top) => self.draw_help(f, body, *top),
             Mode::Confirm(c) => draw_confirm(f, body, &c.prompt),
             _ => {}
         }
@@ -537,9 +545,19 @@ impl App {
         }
         spans.push(Span::raw("   "));
         if let Some(e) = self.stack.last() {
+            // Hints that don't fit are dropped whole, keeping `? help`
+            // visible; the help modal lists them all.
+            let mut room =
+                (area.width as usize).saturating_sub(Line::from(spans.clone()).width() + 6);
             for (k, what) in e.view.hints() {
+                let hint = format!(" {what}  ");
+                let w = Span::raw(k).width() + Span::raw(&hint).width();
+                if w > room {
+                    break;
+                }
+                room -= w;
                 spans.push(Span::styled(k, theme::key()));
-                spans.push(Span::styled(format!(" {what}  "), theme::dim()));
+                spans.push(Span::styled(hint, theme::dim()));
             }
         }
         spans.push(Span::styled("?", theme::key()));
@@ -563,7 +581,7 @@ impl App {
         }
     }
 
-    fn draw_help(&self, f: &mut Frame, area: Rect) {
+    fn draw_help(&self, f: &mut Frame, area: Rect, top: u16) {
         let mut lines = vec![section("global")];
         let global: &[(&str, &str)] = &[
             (":", "command palette (⇥ completes)"),
@@ -600,29 +618,43 @@ impl App {
         lines.push(keyline(":<resource>", "any resource or CRD (:nodepools)"));
         lines.push(keyline(":quit", "quit"));
 
-        let one_col = left.len() + 1 + lines.len() + 2 <= area.height as usize;
-        let (columns, w) = if one_col {
+        let width = |c: &[Line]| c.iter().map(Line::width).max().unwrap_or(0) as u16 + 2;
+        let (wl, wr) = (width(&left), width(&lines));
+        let two_col =
+            wl + wr <= area.width && left.len().max(lines.len()) + 2 <= area.height as usize;
+        let (columns, w) = if two_col {
+            (vec![left, lines], wl + wr)
+        } else {
             let mut all = left;
             all.push(Line::default());
             all.extend(lines);
-            (vec![all], 64)
-        } else {
-            (vec![left, lines], 128)
+            (vec![all], wl.max(wr))
         };
-        let tallest = columns.iter().map(Vec::len).max().unwrap_or(0);
-        let r = centered(area, w, (tallest as u16 + 2).min(area.height));
+        let tallest = columns.iter().map(Vec::len).max().unwrap_or(0) as u16;
+        let r = centered(area, w, tallest + 2);
+        // When it still doesn't fit, j/k scroll (clamped here, not stored).
+        let top = top.min((tallest + 2).saturating_sub(r.height));
+        let mut title = vec![Span::styled(" help ", theme::bold(theme::ACCENT))];
+        if tallest + 2 > r.height {
+            title.push(Span::styled("j/k scroll ", theme::dim()));
+        }
         f.render_widget(Clear, r);
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(theme::fg(theme::ACCENT))
-            .title(Span::styled(" help ", theme::bold(theme::ACCENT)))
+            .title(Line::from(title))
             .style(Style::new().bg(theme::PANEL_BG));
         let inner = block.inner(r);
         f.render_widget(block, r);
-        let n = columns.len() as u32;
-        let cells = Layout::horizontal((0..n).map(|_| Constraint::Ratio(1, n))).split(inner);
-        for (col, cell) in columns.into_iter().zip(cells.iter()) {
-            f.render_widget(Paragraph::new(col), *cell);
+        let cells = if two_col {
+            Layout::horizontal([Constraint::Length(wl), Constraint::Fill(1)])
+                .split(inner)
+                .to_vec()
+        } else {
+            vec![inner]
+        };
+        for (col, cell) in columns.into_iter().zip(cells) {
+            f.render_widget(Paragraph::new(col).scroll((top, 0)), cell);
         }
     }
 }
@@ -639,7 +671,7 @@ fn section(title: &str) -> Line<'static> {
 fn alias_key(names: &[&str]) -> String {
     let mut key = String::new();
     for n in names {
-        if key.is_empty() || key.len() + n.len() + 2 <= 20 {
+        if key.is_empty() || key.len() + n.len() + 2 <= 19 {
             if !key.is_empty() {
                 key.push(' ');
             }
@@ -652,7 +684,7 @@ fn alias_key(names: &[&str]) -> String {
 
 fn keyline(k: &str, v: &str) -> Line<'static> {
     Line::from(vec![
-        Span::styled(format!("   {k:<22}"), theme::key()),
+        Span::styled(format!("  {k:<19} "), theme::key()),
         Span::styled(v.to_string(), theme::dim()),
     ])
 }
