@@ -88,6 +88,11 @@ impl Row for EventRow {
         EVENT_COLUMNS
     }
 
+    fn drop_order() -> &'static [usize] {
+        // COUNT, NAMESPACE, TYPE, REASON: OBJECT and MESSAGE stay
+        &[6, 0, 2, 3]
+    }
+
     fn id(&self) -> &str {
         &self.uid
     }

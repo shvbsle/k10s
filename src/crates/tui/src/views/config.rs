@@ -286,6 +286,11 @@ impl Row for PvcRow {
         PVC_COLUMNS
     }
 
+    fn drop_order() -> &'static [usize] {
+        // VOLUME, ACCESS MODES, AGE, NAMESPACE
+        &[3, 5, 7, 0]
+    }
+
     fn id(&self) -> &str {
         &self.uid
     }
