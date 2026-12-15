@@ -1,0 +1,107 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ml
+---
+# A 4-rank "training job": 2 ranks per GPU node, all GPUs allocated.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: llama-pretrain
+  namespace: ml
+spec:
+  completions: 4
+  parallelism: 4
+  completionMode: Indexed
+  template:
+    metadata:
+      labels:
+        app: llama-pretrain
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: trainer
+          image: busybox:1.36
+          command: ["sh", "-c", "i=0; while true; do echo \"step $i loss=$(awk \"BEGIN{print 3/($i+1)+0.4}\") rank=$JOB_COMPLETION_INDEX\"; i=$((i+1)); sleep 1; done"]
+          env:
+            - name: KITTY_WATCH
+              value: "1"
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits: { nvidia.com/gpu: "3" }
+---
+# Holds GPUs and does nothing: the expensive problem k10s exists to flag.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notebook-forgotten
+  namespace: ml
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: notebook-forgotten }
+  template:
+    metadata:
+      labels: { app: notebook-forgotten }
+    spec:
+      containers:
+        - name: jupyter
+          image: busybox:1.36
+          command: ["sleep", "infinity"]
+          resources:
+            limits: { nvidia.com/gpu: "2" }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference
+  namespace: ml
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: inference }
+  template:
+    metadata:
+      labels: { app: inference }
+    spec:
+      containers:
+        - name: server
+          image: busybox:1.36
+          command: ["sh", "-c", "while true; do echo \"$(date) GET /v1/completions 200 $((RANDOM%300))ms\"; sleep 0.5; done"]
+          resources:
+            requests: { cpu: 250m, memory: 128Mi }
+        - name: metrics-sidecar
+          image: busybox:1.36
+          command: ["sh", "-c", "while true; do echo scrape ok; sleep 5; done"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inference
+  namespace: ml
+spec:
+  selector: { app: inference }
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: broken-loader
+  namespace: ml
+spec:
+  containers:
+    - name: loader
+      image: busybox:1.36
+      command: ["sh", "-c", "echo 'loading shard 7...'; echo 'FATAL: s3 timeout' >&2; exit 1"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bad-image
+  namespace: ml
+spec:
+  containers:
+    - name: app
+      image: example.invalid/does-not-exist:latest
