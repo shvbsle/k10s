@@ -1011,9 +1011,26 @@ fn generic(d: &mut Doc, kind: &str, value: &Value) {
             d.section("Data");
             for (k, val) in data {
                 let b64 = val.as_str().unwrap_or_default();
-                let bytes = b64.len() / 4 * 3 - b64.matches('=').count().min(2);
+                let bytes = (b64.len() / 4 * 3).saturating_sub(b64.matches('=').count().min(2));
                 d.kv(k, v(format!("{bytes} bytes")));
             }
+        }
+    }
+    // Kinds without spec/status keep their fields at the top level
+    // (Event reason/message, StorageClass provisioner, ...).
+    const SKIP: [&str; 6] = ["apiVersion", "kind", "metadata", "spec", "status", "data"];
+    let rest: serde_json::Map<String, Value> = value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, v)| !SKIP.contains(&k.as_str()) && !v.is_null())
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if !rest.is_empty() {
+        d.section("Fields");
+        let yaml = serde_yaml_ng::to_string(&rest).unwrap_or_default();
+        for l in yaml.lines() {
+            d.line(highlight(l).spans);
         }
     }
     for (key, title) in [("spec", "Spec"), ("status", "Status"), ("data", "Data")] {
