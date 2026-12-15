@@ -84,7 +84,7 @@ impl PodRow {
 
 const POD_COLUMNS: &[Column] = &[
     ns_col(),
-    col("NAME", Fill(1)),
+    col("NAME", Fill(2)),
     col("READY", Length(5)),
     col("STATUS", Length(17)),
     col("RESTARTS", Length(8)),
@@ -92,7 +92,7 @@ const POD_COLUMNS: &[Column] = &[
     col("CPU", Length(5)),
     col("MEM", Length(6)),
     col("IP", Length(15)),
-    col("NODE", Max(28)),
+    col("NODE", Fill(1)),
     col("AGE", Length(6)),
 ];
 
@@ -114,8 +114,8 @@ impl Row for PodRow {
     }
 
     fn drop_order() -> &'static [usize] {
-        // IP, NODE, MEM, CPU, RESTARTS, NAMESPACE
-        &[8, 9, 7, 6, 4, 0]
+        // IP, MEM, CPU, NODE, RESTARTS, NAMESPACE
+        &[8, 7, 6, 9, 4, 0]
     }
 
     fn cell(&self, col: usize) -> Line<'_> {
@@ -200,6 +200,10 @@ impl Kind for PodsKind {
 
     fn api(&self, client: &kube::Client, ns: Option<&str>) -> Api<Pod> {
         watch::api(client, self.namespace.as_deref().or(ns))
+    }
+
+    fn pinned(&self) -> Option<&str> {
+        self.namespace.as_deref()
     }
 
     fn watch_config(&self) -> watcher::Config {
@@ -361,6 +365,10 @@ impl Kind for ContainersKind {
 
     fn api(&self, client: &kube::Client, _ns: Option<&str>) -> Api<Pod> {
         Api::namespaced(client.clone(), &self.namespace)
+    }
+
+    fn pinned(&self) -> Option<&str> {
+        Some(&self.namespace)
     }
 
     fn watch_config(&self) -> watcher::Config {
