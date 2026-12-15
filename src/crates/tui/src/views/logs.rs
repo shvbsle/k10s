@@ -38,6 +38,9 @@ pub struct LogTarget {
     pub namespace: String,
     pub pod: String,
     pub container: Option<String>,
+    /// Prefix shown in multi mode (e.g. `rank-3`); defaults to the
+    /// shortest unique suffix of the pod name.
+    pub tag: Option<String>,
 }
 
 pub struct LogsView {
@@ -84,6 +87,7 @@ impl LogsView {
         containers: Vec<String>,
     ) -> Self {
         let target = LogTarget {
+            tag: None,
             namespace,
             pod: pod.clone(),
             container,
@@ -838,6 +842,7 @@ fn tag_cells(targets: &[LogTarget]) -> Vec<(String, Color)> {
         .zip(targets)
         .map(|(tag, t)| {
             let shared = pods.iter().filter(|p| **p == t.pod).count() > 1;
+            let tag = t.tag.clone().unwrap_or(tag);
             match &t.container {
                 Some(c) if shared => format!("{tag}/{c}"),
                 _ => tag,
@@ -957,6 +962,7 @@ mod tests {
     #[test]
     fn same_pod_twice_gets_container_suffix() {
         let t = |c: &str| LogTarget {
+            tag: None,
             namespace: "ml".into(),
             pod: "inference-54bf7dcd65-b2d2g".into(),
             container: Some(c.into()),

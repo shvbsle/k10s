@@ -241,12 +241,19 @@ impl View for PodLogsView {
         let lp = ListParams::default().labels(&self.labels);
         self.tasks.spawn(async move {
             let r = api.list(&lp).await.map_err(|e| e.to_string()).map(|l| {
-                l.items
+                let mut items = l.items;
+                // Training ranks read better as rank-N than as pod hashes.
+                let rank = |p: &Pod| -> Option<u32> {
+                    p.labels().get("batch.kubernetes.io/job-completion-index")?.parse().ok()
+                };
+                items.sort_by_key(|p| (rank(p), p.name_any()));
+                items
                     .iter()
                     .map(|p| LogTarget {
                         namespace: p.namespace().unwrap_or_default(),
                         pod: p.name_any(),
                         container: None,
+                        tag: rank(p).map(|r| format!("rank-{r}")),
                     })
                     .collect()
             });
