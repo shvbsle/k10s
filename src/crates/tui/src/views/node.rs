@@ -712,6 +712,8 @@ impl View for NodeView {
     fn start(&mut self, ctx: &Ctx, tx: ViewTx) {
         self.tasks = Tasks::default();
         self.pods.loading = true;
+        // Every pod here is on this node.
+        self.pods.hide = &["NODE"];
         self.nodes = Some(reflect(
             Api::all(ctx.client.clone()),
             watcher::Config::default().fields(&format!("metadata.name={}", self.name)),
@@ -814,12 +816,7 @@ impl View for NodeView {
             theme::bold(theme::FG)
         };
         let title = Line::from(Span::styled(" pods ", style));
-        // Every pod here is on this node, so NODE is noise; IP goes when
-        // NAME would otherwise be squeezed.
-        let wide = a.pods.width >= 140;
-        self.pods.render_cols(f, a.pods, title, |_, c| {
-            c.name != "NODE" && (wide || c.name != "IP")
-        });
+        self.pods.render(f, a.pods, title);
     }
 
     fn captures_input(&self) -> bool {

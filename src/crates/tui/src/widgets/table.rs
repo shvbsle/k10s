@@ -30,6 +30,17 @@ pub const fn col(name: &'static str, width: Constraint) -> Column {
     }
 }
 
+impl Column {
+    /// The declared width, widened so the header fits with a sort arrow.
+    fn constraint(&self) -> Constraint {
+        let head = self.name.chars().count() as u16 + 1;
+        match self.width {
+            Constraint::Length(n) => Constraint::Length(n.max(head)),
+            w => w,
+        }
+    }
+}
+
 pub const fn ns_col() -> Column {
     Column {
         name: "NAMESPACE",
@@ -131,8 +142,8 @@ pub trait Row {
 /// first `drop` in order, then the rest right to left, never the first
 /// column or a `Fill` one. `Fill` columns count as `min_fill` wide.
 pub fn fit(cols: &[Column], mut show: Vec<bool>, drop: &[usize], width: u16) -> Vec<bool> {
-    const MIN_FILL: u16 = 18;
-    let w = |c: &Column| match c.width {
+    const MIN_FILL: u16 = 24;
+    let w = |c: &Column| match c.constraint() {
         Constraint::Length(n) | Constraint::Max(n) | Constraint::Min(n) => n,
         _ => MIN_FILL,
     };
@@ -172,6 +183,12 @@ pub struct Table<R: Row> {
     sort_desc: bool,
     filter: String,
     editing: bool,
+    /// Outer width from the last `set_area`, for column fitting.
+    width: u16,
+    /// Hide NAMESPACE columns (the view is scoped to one namespace).
+    pub hide_ns: bool,
+    /// Columns the owner never wants shown here, by name.
+    pub hide: &'static [&'static str],
     pub loading: bool,
     pub error: Option<String>,
 }
@@ -188,6 +205,9 @@ impl<R: Row> Table<R> {
             sort_desc,
             filter: String::new(),
             editing: false,
+            width: u16::MAX,
+            hide_ns: false,
+            hide: &[],
             loading: true,
             error: None,
         }
@@ -228,6 +248,7 @@ impl<R: Row> Table<R> {
     /// The body area this table will render into (including borders).
     pub fn set_area(&mut self, area: Rect) {
         self.height = area.height.saturating_sub(3).max(1) as usize;
+        self.width = area.width;
         self.clamp();
     }
 
@@ -317,18 +338,35 @@ impl<R: Row> Table<R> {
                 self.refresh();
                 self.clamp();
             }
-            KeyCode::Char('>') => self.set_sort(
-                (self.sort_col + 1) % R::columns().len().max(1),
-                self.sort_desc,
-            ),
-            KeyCode::Char('<') => {
-                let n = R::columns().len().max(1);
-                self.set_sort((self.sort_col + n - 1) % n, self.sort_desc);
-            }
+            // Cycle through visible columns only: sorting by a hidden one
+            // would reorder rows with no arrow to say why.
+            KeyCode::Char('>') => self.cycle_sort(1),
+            KeyCode::Char('<') => self.cycle_sort(-1),
             KeyCode::Char('!') => self.set_sort(self.sort_col, !self.sort_desc),
             _ => return false,
         }
         true
+    }
+
+    /// Which columns show at `width`: owner/namespace hiding, then fitting.
+    fn shown(&self, width: u16) -> Vec<bool> {
+        let cols = R::columns();
+        let base = cols
+            .iter()
+            .map(|c| !(self.hide_ns && c.namespace_col) && !self.hide.contains(&c.name))
+            .collect();
+        fit(cols, base, R::drop_order(), width)
+    }
+
+    fn cycle_sort(&mut self, step: isize) {
+        let shown = self.shown(self.width);
+        let n = shown.len() as isize;
+        let next = (1..=n)
+            .map(|i| (self.sort_col as isize + step * i).rem_euclid(n) as usize)
+            .find(|&c| shown[c]);
+        if let Some(c) = next {
+            self.set_sort(c, self.sort_desc);
+        }
     }
 
     fn set_sort(&mut self, col: usize, desc: bool) {
@@ -343,24 +381,11 @@ impl<R: Row> Table<R> {
         self.clamp();
     }
 
-    /// Render with a rounded border titled `title`. `namespaced` hides
-    /// NAMESPACE columns.
-    pub fn render(&self, f: &mut Frame, area: Rect, title: Line<'_>, namespaced: bool) {
-        self.render_cols(f, area, title, |_, c| !(namespaced && c.namespace_col));
-    }
-
-    /// Like [`render`](Self::render), but `show(index, column)` picks the
-    /// visible columns, e.g. to drop low-priority ones on narrow terminals.
-    pub fn render_cols(
-        &self,
-        f: &mut Frame,
-        area: Rect,
-        title: Line<'_>,
-        show: impl Fn(usize, &Column) -> bool,
-    ) {
+    /// Render with a rounded border titled `title`, showing the columns
+    /// that aren't hidden and fit.
+    pub fn render(&self, f: &mut Frame, area: Rect, title: Line<'_>) {
         let all = R::columns();
-        let shown = all.iter().enumerate().map(|(i, c)| show(i, c)).collect();
-        let shown = fit(all, shown, R::drop_order(), area.width);
+        let shown = self.shown(area.width);
         let cols: Vec<(usize, &Column)> =
             all.iter().enumerate().filter(|(i, _)| shown[*i]).collect();
 
@@ -398,7 +423,7 @@ impl<R: Row> Table<R> {
             TRow::new(cols.iter().map(|(ci, _)| Cell::from(r.cell(*ci)))).style(r.style())
         });
 
-        let widths: Vec<Constraint> = cols.iter().map(|(_, c)| c.width).collect();
+        let widths: Vec<Constraint> = cols.iter().map(|(_, c)| c.constraint()).collect();
         let table = TTable::new(body, widths)
             .header(header)
             .block(block)

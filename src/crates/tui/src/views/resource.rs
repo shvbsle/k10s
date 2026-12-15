@@ -168,6 +168,8 @@ impl<T: Kind> View for ResourceView<T> {
         } else {
             None
         };
+        self.table.hide_ns =
+            ns.is_some() || !self.kind.namespaced() || self.kind.pinned().is_some();
         let api = self.kind.api(&ctx.client, ns);
         self.store = Some(reflect(api, self.kind.watch_config(), tx, &mut self.tasks));
     }
@@ -226,8 +228,7 @@ impl<T: Kind> View for ResourceView<T> {
             Span::styled(format!(" {} ", self.kind.title()), theme::bold(theme::FG)),
             Span::styled(format!("‹{scope}›"), theme::fg(theme::ACCENT)),
         ]);
-        let hide_ns = !self.kind.namespaced() || pinned.is_some() || ctx.namespace.is_some();
-        self.table.render(f, area, title, hide_ns);
+        self.table.render(f, area, title);
     }
 
     fn captures_input(&self) -> bool {

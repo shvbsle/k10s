@@ -396,7 +396,7 @@ impl TabCols for CpuTab {
         col("STATUS", Length(17)),
         col("AGE", Length(5)),
     ];
-    const DROP: &'static [usize] = &[7, 1, 4, 5];
+    const DROP: &'static [usize] = &[7, 1, 4, 5, 3];
 }
 
 impl TabCols for AllTab {
@@ -1130,9 +1130,9 @@ impl View for FleetView {
         self.render_summary(f, top);
         let title = self.tabs_title();
         match self.tab {
-            Tab::Gpu => self.gpu.render(f, body, title, false),
-            Tab::Cpu => self.cpu.render(f, body, title, false),
-            Tab::All => self.all.render(f, body, title, false),
+            Tab::Gpu => self.gpu.render(f, body, title),
+            Tab::Cpu => self.cpu.render(f, body, title),
+            Tab::All => self.all.render(f, body, title),
         }
     }
 
@@ -1179,7 +1179,7 @@ mod tests {
                     .filter(|(_, s)| **s)
                     .map(|(c, _)| match c.width {
                         Constraint::Length(n) => n,
-                        _ => 18,
+                        _ => 24,
                     })
                     .sum();
                 assert!(sum + 3 + 2 * (n - 1) <= w, "fits at {w}");

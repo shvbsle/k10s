@@ -199,7 +199,6 @@ impl View for ContextsView {
             f,
             area,
             Line::from(Span::styled(" contexts ", theme::bold(theme::FG))),
-            true,
         );
     }
 
