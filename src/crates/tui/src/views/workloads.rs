@@ -276,8 +276,7 @@ impl View for PodLogsView {
         };
         match payload.0 {
             Ok(t) if t.is_empty() => self.error = Some(format!("no pods match {}", self.labels)),
-            Ok(mut t) => {
-                t.sort_by(|a, b| a.pod.cmp(&b.pod));
+            Ok(t) => {
                 let mut v = LogsView::multi(self.title.clone(), t);
                 if let Some((ctx, tx)) = self.ctx.take() {
                     v.start(&ctx, tx);
