@@ -45,6 +45,7 @@ jobs:
       - name: Build BPF program
         run: cd src/crates/kitty-ebpf && cargo +nightly build --release
       - run: cargo build --release -p kitty
+      - run: cargo build --release -p tui
       - run: cargo test
 
   docker:
