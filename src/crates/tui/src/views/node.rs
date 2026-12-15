@@ -668,7 +668,6 @@ impl NodeView {
     }
 }
 
-/// Data rows that fit in a bordered table with a header.
 const RANK_COLUMNS: &[Column] = &[
     col("", Length(1)),
     col("JOB", Max(28)),
@@ -681,6 +680,7 @@ const RANK_COLUMNS: &[Column] = &[
     col("TX QUEUE", Length(8)),
 ];
 
+/// Data rows that fit in a bordered table with a header.
 fn rows_in(area: Rect) -> usize {
     area.height.saturating_sub(3) as usize
 }
@@ -699,6 +699,8 @@ impl View for NodeView {
                 ("s", "shell"),
                 ("d", "describe pod"),
                 ("y", "yaml"),
+                ("e", "edit"),
+                ("/", "filter"),
             ]);
         } else {
             h.extend([("j/k", "scroll"), ("d", "describe node"), ("y", "yaml")]);
