@@ -24,7 +24,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::k8s::{format, gpu, watch};
+use crate::k8s::{format, gpu, pod, watch};
 use crate::theme;
 use crate::view::{Action, Confirm, Ctx, Hint, Level, Msg, Payload, Tasks, View, ViewTx};
 use crate::views::logs::{LogTarget, LogsView};
@@ -255,7 +255,9 @@ impl View for PodLogsView {
                     .map(|p| LogTarget {
                         namespace: p.namespace().unwrap_or_default(),
                         pod: p.name_any(),
-                        container: None,
+                        // The API refuses multi-container pods without
+                        // one; take the default like kubectl does.
+                        container: pod::containers(p).into_iter().next(),
                         tag: rank(p).map(|r| format!("rank-{r}")),
                     })
                     .collect()
