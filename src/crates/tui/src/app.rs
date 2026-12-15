@@ -550,17 +550,36 @@ impl App {
             return;
         }
 
+        // Breadcrumbs; when they would crowd out `? help`, the oldest
+        // ones after the root collapse into `…`.
+        let all: Vec<String> = self.stack.iter().map(|e| e.view.title()).collect();
+        let crumbs = |from: usize| -> Vec<String> {
+            if from <= 1 {
+                return all.clone();
+            }
+            let mut t = vec![all[0].clone(), "…".into()];
+            t.extend_from_slice(&all[from..]);
+            t
+        };
+        let width = |t: &[String]| t.iter().map(|t| t.chars().count() + 3).sum::<usize>();
+        let max = (area.width as usize).saturating_sub(10);
+        let mut from = 1;
+        while from + 1 < all.len() && width(&crumbs(from)) > max {
+            from += 1;
+        }
+        let titles = crumbs(from);
         let mut spans = Vec::new();
-        for (i, e) in self.stack.iter().enumerate() {
+        let n = titles.len();
+        for (i, t) in titles.into_iter().enumerate() {
             if i > 0 {
                 spans.push(Span::styled(" › ", theme::faint()));
             }
-            let style = if i + 1 == self.stack.len() {
+            let style = if i + 1 == n {
                 theme::bold(theme::ACCENT)
             } else {
                 theme::dim()
             };
-            spans.push(Span::styled(e.view.title(), style));
+            spans.push(Span::styled(t, style));
         }
         spans.push(Span::raw("   "));
         if let Some(e) = self.stack.last() {
