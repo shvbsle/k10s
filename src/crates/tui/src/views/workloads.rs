@@ -367,6 +367,8 @@ pub trait Workload:
     const TITLE: &'static str;
     const COLUMNS: &'static [Column];
     const FIELDS: &'static [Field];
+    /// Columns to hide first on narrow terminals (see `Row::drop_order`).
+    const DROP: &'static [usize] = &[];
     /// `+`/`-` patch spec.replicas.
     const SCALABLE: bool;
     /// `r` patches the template's restartedAt annotation.
@@ -404,6 +406,10 @@ impl<W: Workload> WorkloadRow<W> {
 impl<W: Workload> Row for WorkloadRow<W> {
     fn columns() -> &'static [Column] {
         W::COLUMNS
+    }
+
+    fn drop_order() -> &'static [usize] {
+        W::DROP
     }
 
     fn id(&self) -> &str {
@@ -544,6 +550,8 @@ const DEPLOY_COLUMNS: &[Column] = &[
 impl Workload for Deployment {
     const TITLE: &'static str = "deployments";
     const COLUMNS: &'static [Column] = DEPLOY_COLUMNS;
+    // UP-TO-DATE, AVAILABLE
+    const DROP: &'static [usize] = &[3, 4];
     const FIELDS: &'static [Field] = &[
         Field::Ns,
         Field::Name,
@@ -633,6 +641,8 @@ const DS_COLUMNS: &[Column] = &[
 impl Workload for DaemonSet {
     const TITLE: &'static str = "daemonsets";
     const COLUMNS: &'static [Column] = DS_COLUMNS;
+    // UP-TO-DATE, AVAILABLE, CURRENT, DESIRED
+    const DROP: &'static [usize] = &[5, 6, 3, 2];
     const FIELDS: &'static [Field] = &[
         Field::Ns,
         Field::Name,
@@ -680,6 +690,8 @@ const RS_COLUMNS: &[Column] = &[
 impl Workload for ReplicaSet {
     const TITLE: &'static str = "replicasets";
     const COLUMNS: &'static [Column] = RS_COLUMNS;
+    // CURRENT, DESIRED
+    const DROP: &'static [usize] = &[3, 2];
     const FIELDS: &'static [Field] = &[
         Field::Ns,
         Field::Name,
@@ -809,6 +821,11 @@ const JOB_COLUMNS: &[Column] = &[
 impl Row for JobRow {
     fn columns() -> &'static [Column] {
         JOB_COLUMNS
+    }
+
+    fn drop_order() -> &'static [usize] {
+        // DURATION, FAILED, ACTIVE, NAMESPACE
+        &[6, 4, 3, 0]
     }
 
     fn id(&self) -> &str {
@@ -959,6 +976,11 @@ const CJ_COLUMNS: &[Column] = &[
 impl Row for CronJobRow {
     fn columns() -> &'static [Column] {
         CJ_COLUMNS
+    }
+
+    fn drop_order() -> &'static [usize] {
+        // LAST SCHEDULE, SUSPEND, ACTIVE, NAMESPACE
+        &[5, 3, 4, 0]
     }
 
     fn id(&self) -> &str {
