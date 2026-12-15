@@ -73,3 +73,14 @@ pub fn temp(c: f64) -> Color {
         FG
     }
 }
+
+/// Distinct, calm colours for per-pod tags in interleaved logs. Excludes
+/// WARN/BAD so a tag never reads as a severity.
+pub const TAGS: [Color; 6] = [
+    CPU,
+    GPU,
+    ACCENT,
+    OK,
+    Color::Rgb(189, 147, 249), // purple
+    Color::Rgb(139, 233, 253), // cyan
+];
