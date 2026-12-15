@@ -124,10 +124,11 @@ pub fn num_key(n: Option<i32>) -> SortKey<'static> {
 }
 
 /// Push the pods matched by `labels`, or toast why not.
-pub fn open_pods(labels: Option<String>, scope: String, ctx: &Ctx) -> Action {
+pub fn open_pods(namespace: &str, labels: Option<String>, scope: String, ctx: &Ctx) -> Action {
     match labels {
         Some(l) => Action::Push(Box::new(
             PodsKind {
+                namespace: Some(namespace.to_string()),
                 labels: Some(l),
                 scope: Some(scope),
                 ..Default::default()
@@ -485,7 +486,7 @@ impl<W: Workload> Kind for WorkloadKind<W> {
         let sel = || selector(row.obj.selector());
         let api = || watch::api::<W>(&ctx.client, Some(&row.namespace));
         Some(match key.code {
-            KeyCode::Enter => open_pods(sel(), row.name.clone(), ctx),
+            KeyCode::Enter => open_pods(&row.namespace, sel(), row.name.clone(), ctx),
             KeyCode::Char('l') => open_logs(row.namespace.clone(), sel(), row.name.clone(), ctx),
             KeyCode::Char('r') if W::RESTARTABLE => confirm_patch(
                 api(),
@@ -883,7 +884,7 @@ impl Kind for JobsKind {
     fn on_key(&self, row: &JobRow, key: KeyEvent, ctx: &Ctx) -> Option<Action> {
         let sel = || Some(format!("batch.kubernetes.io/job-name={}", row.name));
         match key.code {
-            KeyCode::Enter => Some(open_pods(sel(), row.name.clone(), ctx)),
+            KeyCode::Enter => Some(open_pods(&row.namespace, sel(), row.name.clone(), ctx)),
             KeyCode::Char('l') => Some(open_logs(
                 row.namespace.clone(),
                 sel(),

@@ -23,6 +23,9 @@ use crate::widgets::table::{Column, Row, SortKey, col, ns_col};
 /// Which pods to show.
 #[derive(Default, Clone)]
 pub struct PodsKind {
+    /// Pin to this namespace regardless of the app's namespace (drill-down
+    /// from a workload must not pick up same-labelled pods elsewhere).
+    pub namespace: Option<String>,
     /// Only pods scheduled on this node (`spec.nodeName`).
     pub node: Option<String>,
     /// Only pods matching this label selector (e.g. from a deployment).
@@ -191,7 +194,7 @@ impl Kind for PodsKind {
     }
 
     fn api(&self, client: &kube::Client, ns: Option<&str>) -> Api<Pod> {
-        watch::api(client, ns)
+        watch::api(client, self.namespace.as_deref().or(ns))
     }
 
     fn watch_config(&self) -> watcher::Config {
