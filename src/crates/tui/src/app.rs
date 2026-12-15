@@ -173,7 +173,9 @@ impl App {
                 ratatui::restore();
                 let status = cmd.status();
                 *terminal = ratatui::init();
-                terminal.clear()?;
+                // Not `terminal.clear()`: it queries the cursor position,
+                // which times out and killed the app after every exec/edit.
+                ratatui::backend::Backend::clear(terminal.backend_mut())?;
                 events = EventStream::new();
                 match status {
                     Ok(s) if s.success() => {}
@@ -234,7 +236,7 @@ impl App {
                 return None;
             }
             Mode::Confirm(c) => {
-                if matches!(key.code, KeyCode::Char('y' | 'Y') | KeyCode::Enter) {
+                if matches!(key.code, KeyCode::Char('y' | 'Y')) {
                     (c.on_yes)(&self.ctx);
                 }
                 return None;
