@@ -1011,8 +1011,19 @@ fn generic(d: &mut Doc, kind: &str, value: &Value) {
             d.section("Data");
             for (k, val) in data {
                 let b64 = val.as_str().unwrap_or_default();
-                let bytes = (b64.len() / 4 * 3).saturating_sub(b64.matches('=').count().min(2));
-                d.kv(k, v(format!("{bytes} bytes")));
+                // Views hand describe the masked secret (`config::masked`),
+                // whose values already say their size.
+                let size = match b64
+                    .strip_prefix("<hidden: ")
+                    .and_then(|s| s.strip_suffix('>'))
+                {
+                    Some(size) => size.to_string(),
+                    None => {
+                        let n = (b64.len() / 4 * 3).saturating_sub(b64.matches('=').count().min(2));
+                        format!("{n} bytes")
+                    }
+                };
+                d.kv(k, v(size));
             }
         }
     }
@@ -1066,6 +1077,22 @@ mod tests {
             .iter()
             .find(|l| l.to_string().contains(needle))
             .unwrap_or_else(|| panic!("no line with {needle:?} in {:#?}", text(lines)))
+    }
+
+    #[test]
+    fn secret_sizes_from_masked_and_raw_values() {
+        let masked = json!({"metadata": {"name": "s"}, "data": {"pw": "<hidden: 7 bytes>"}});
+        assert!(
+            find(&build("Secret", &masked), "pw")
+                .to_string()
+                .contains("7 bytes")
+        );
+        let raw = json!({"metadata": {"name": "s"}, "data": {"pw": "aHVudGVyMg=="}});
+        assert!(
+            find(&build("Secret", &raw), "pw")
+                .to_string()
+                .contains("7 bytes")
+        );
     }
 
     fn color_of(line: &Line, word: &str) -> Option<ratatui::style::Color> {
