@@ -372,7 +372,7 @@ impl TabCols for GpuTab {
         col("STATUS", Length(8)),
         col("AGE", Length(5)),
     ];
-    const DROP: &'static [usize] = &[9, 10, 1, 7, 5, 6];
+    const DROP: &'static [usize] = &[9, 10, 1, 7, 5, 6, 2];
 }
 
 impl TabCols for CpuTab {
@@ -396,7 +396,7 @@ impl TabCols for CpuTab {
         col("STATUS", Length(17)),
         col("AGE", Length(5)),
     ];
-    const DROP: &'static [usize] = &[7, 1, 4];
+    const DROP: &'static [usize] = &[7, 1, 4, 5];
 }
 
 impl TabCols for AllTab {
@@ -428,7 +428,7 @@ impl TabCols for AllTab {
         col("STATUS", Length(8)),
         col("AGE", Length(5)),
     ];
-    const DROP: &'static [usize] = &[10, 11, 1, 7, 6, 8, 2];
+    const DROP: &'static [usize] = &[10, 11, 1, 7, 6, 8, 2, 5];
 }
 
 /// A node as one tab shows it. The tab is part of the type, so each tab
@@ -757,12 +757,16 @@ impl FleetView {
     fn render_summary(&self, f: &mut Frame, area: Rect) {
         let s = &self.summary;
         let sep = || Span::styled("   ", theme::dim());
+        // Under ~110 columns: shorter bars and fewer words, so both lines
+        // still fit an 80-column terminal.
+        let narrow = area.width < 110;
+        let (bar_w, mem_bar_w) = if narrow { (10, 6) } else { (20, 10) };
         let mut gpu_line = vec![Span::styled(" GPU  ", theme::header())];
         if s.gpu_total > 0 {
             gpu_line.extend(
                 bar(
                     ratio(s.gpu_alloc as f64, s.gpu_total as f64),
-                    20,
+                    bar_w,
                     theme::GPU,
                 )
                 .spans,
@@ -771,7 +775,9 @@ impl FleetView {
                 format!(" {}/{}", s.gpu_alloc, s.gpu_total),
                 theme::bold(theme::FG),
             ));
-            gpu_line.push(Span::styled(" allocated", theme::dim()));
+            if !narrow {
+                gpu_line.push(Span::styled(" allocated", theme::dim()));
+            }
             let free = s.gpu_total - s.gpu_alloc;
             gpu_line.push(sep());
             gpu_line.push(Span::styled(
@@ -787,7 +793,11 @@ impl FleetView {
                 if i > 0 {
                     gpu_line.push(Span::styled(format!("IDLE {i}"), theme::bold(theme::BAD)));
                     gpu_line.push(Span::styled(
-                        format!(" allocated, <{:.0}% SM", kitty::BUSY_UTIL),
+                        if narrow {
+                            format!(" <{:.0}% SM", kitty::BUSY_UTIL)
+                        } else {
+                            format!(" allocated, <{:.0}% SM", kitty::BUSY_UTIL)
+                        },
                         theme::fg(theme::BAD),
                     ));
                 } else {
@@ -801,10 +811,16 @@ impl FleetView {
                     format!("{u:.0}%"),
                     theme::bold(theme::util(u)),
                 ));
-                gpu_line.push(Span::styled(" avg", theme::dim()));
+                if !narrow {
+                    gpu_line.push(Span::styled(" avg", theme::dim()));
+                }
             }
             gpu_line.push(Span::styled(
-                format!("   {} GPU nodes", s.gpu_nodes),
+                format!(
+                    "   {} {}nodes",
+                    s.gpu_nodes,
+                    if narrow { "" } else { "GPU " }
+                ),
                 theme::dim(),
             ));
         } else {
@@ -812,7 +828,14 @@ impl FleetView {
         }
 
         let mut cpu_line = vec![Span::styled(" CPU  ", theme::header())];
-        cpu_line.extend(bar(ratio(s.cpu_req as f64, s.cpu_alloc as f64), 20, theme::CPU).spans);
+        cpu_line.extend(
+            bar(
+                ratio(s.cpu_req as f64, s.cpu_alloc as f64),
+                bar_w,
+                theme::CPU,
+            )
+            .spans,
+        );
         cpu_line.push(Span::styled(
             format!(" {}/{}", format::cpu(s.cpu_req), format::cpu(s.cpu_alloc)),
             theme::bold(theme::FG),
@@ -820,7 +843,7 @@ impl FleetView {
         cpu_line.push(Span::styled(" cores", theme::dim()));
         cpu_line.push(sep());
         cpu_line.push(Span::styled("MEM ", theme::header()));
-        cpu_line.extend(bar(ratio(s.mem_req, s.mem_alloc), 10, theme::CPU).spans);
+        cpu_line.extend(bar(ratio(s.mem_req, s.mem_alloc), mem_bar_w, theme::CPU).spans);
         cpu_line.push(Span::styled(
             format!(
                 " {}/{}",
@@ -830,7 +853,7 @@ impl FleetView {
             theme::bold(theme::FG),
         ));
         cpu_line.push(sep());
-        cpu_line.extend(kitty_spans(s.kitty.as_ref()));
+        cpu_line.extend(kitty_spans(s.kitty.as_ref(), narrow));
 
         let mut lines = vec![Line::from(gpu_line), Line::from(cpu_line)];
         for st in s.stragglers.iter().take(2) {
@@ -894,7 +917,7 @@ impl FleetView {
     }
 }
 
-fn kitty_spans(k: Option<&Option<Coverage>>) -> Vec<Span<'static>> {
+fn kitty_spans(k: Option<&Option<Coverage>>, narrow: bool) -> Vec<Span<'static>> {
     let mut v = vec![Span::styled("kitty ", theme::header())];
     match k {
         None => v.push(Span::styled("discovering…", theme::dim())),
@@ -910,15 +933,17 @@ fn kitty_spans(k: Option<&Option<Coverage>>) -> Vec<Span<'static>> {
             } else {
                 theme::bold(theme::BAD)
             };
-            v.push(Span::styled(
+            let text = if narrow {
+                format!("{}/{}", c.reporting, c.of)
+            } else {
                 format!(
                     "{}/{} {}nodes reporting",
                     c.reporting,
                     c.of,
                     if c.gpu_scope { "GPU " } else { "" }
-                ),
-                style,
-            ));
+                )
+            };
+            v.push(Span::styled(text, style));
             for (e, n) in &c.errors {
                 v.push(Span::styled(format!(" · {n} {e}"), theme::fg(theme::BAD)));
             }
