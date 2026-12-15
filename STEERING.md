@@ -20,9 +20,14 @@ k10s/
 │   ├── kitty/              # Agent crate
 │   │   ├── Cargo.toml
 │   │   └── src/
-│   ├── tui/                # TUI crate
+│   ├── tui/                # TUI crate (binary: k10s)
 │   │   ├── Cargo.toml
 │   │   └── src/
+│   │       ├── app.rs      # main loop, nav stack, palette, modals
+│   │       ├── view.rs     # View trait, Msg routing, Tasks
+│   │       ├── views/      # one type per screen (fleet, node, pods, logs, ...)
+│   │       ├── widgets/    # typed Table<R: Row>, Pager, bars
+│   │       └── k8s/        # watches, kitty scraper, GPU accounting
 │   └── e2e/                # End-to-end test crate
 │       ├── Cargo.toml
 │       └── src/
@@ -93,6 +98,10 @@ Never represent a row as `Vec<String>`. Each resource type has a typed struct.
 ### Async Events Become Messages on the Main Loop
 
 Background tasks communicate with the TUI via a message channel. They never mutate view state directly.
+
+### Messages Are Routed by View Id
+
+Every view start gets a fresh `ViewId`; its tasks die with it (`Tasks` aborts on drop). The app drops messages for ids that no longer exist, so a namespace switch or a popped view can never leak stale data into a new one.
 
 ### Navigation Is a Stack
 
