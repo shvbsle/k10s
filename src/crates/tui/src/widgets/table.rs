@@ -9,8 +9,8 @@ use ratatui::layout::{Constraint, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Cell, Paragraph, Row as TRow, Scrollbar, ScrollbarOrientation,
-    ScrollbarState, Table as TTable, TableState,
+    Block, BorderType, Cell, HighlightSpacing, Paragraph, Row as TRow, Scrollbar,
+    ScrollbarOrientation, ScrollbarState, Table as TTable, TableState,
 };
 
 use crate::theme;
@@ -404,7 +404,10 @@ impl<R: Row> Table<R> {
             .block(block)
             .column_spacing(2)
             .row_highlight_style(theme::selected())
-            .highlight_symbol(Span::styled("▌", theme::fg(theme::ACCENT)));
+            .highlight_symbol(Span::styled("▌", theme::fg(theme::ACCENT)))
+            // Reserve the symbol column even when empty, so the header
+            // doesn't shift when the first row arrives.
+            .highlight_spacing(HighlightSpacing::Always);
         let mut state = TableState::new()
             .with_selected((!self.view.is_empty()).then(|| self.sel - self.offset));
         f.render_stateful_widget(table, area, &mut state);
