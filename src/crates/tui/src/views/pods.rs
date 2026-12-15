@@ -113,6 +113,11 @@ impl Row for PodRow {
         &self.uid
     }
 
+    fn drop_order() -> &'static [usize] {
+        // IP, NODE, MEM, CPU, RESTARTS, NAMESPACE
+        &[8, 9, 7, 6, 4, 0]
+    }
+
     fn cell(&self, col: usize) -> Line<'_> {
         match col {
             0 => Line::styled(&*self.namespace, theme::dim()),

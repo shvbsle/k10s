@@ -103,6 +103,16 @@ pub trait Row {
 
     fn sort_key(&self, col: usize) -> SortKey<'_>;
 
+    /// Column indices to hide first, in order, when the table is too
+    /// narrow. Columns not listed are dropped right to left after these,
+    /// except the first and `Fill` columns.
+    fn drop_order() -> &'static [usize]
+    where
+        Self: Sized,
+    {
+        &[]
+    }
+
     /// Whole-row style, e.g. dim a terminating pod.
     fn style(&self) -> Style {
         Style::default()
@@ -115,6 +125,36 @@ pub trait Row {
     {
         (0..Self::columns().len()).any(|i| contains_ci(&self.cell(i).to_string(), needle))
     }
+}
+
+/// Hide columns until the shown ones fit in `width` (outer, with borders):
+/// first `drop` in order, then the rest right to left, never the first
+/// column or a `Fill` one. `Fill` columns count as `min_fill` wide.
+pub fn fit(cols: &[Column], mut show: Vec<bool>, drop: &[usize], width: u16) -> Vec<bool> {
+    const MIN_FILL: u16 = 18;
+    let w = |c: &Column| match c.width {
+        Constraint::Length(n) | Constraint::Max(n) | Constraint::Min(n) => n,
+        _ => MIN_FILL,
+    };
+    let need = |show: &[bool]| {
+        let (n, sum) = cols
+            .iter()
+            .zip(show)
+            .filter(|(_, s)| **s)
+            .fold((0u16, 0u16), |(n, s), (c, _)| (n + 1, s + w(c)));
+        // borders + highlight symbol + 2-col spacing
+        sum + 3 + 2 * n.saturating_sub(1)
+    };
+    let rest = (1..cols.len())
+        .rev()
+        .filter(|&i| !matches!(cols[i].width, Constraint::Fill(_)));
+    for i in drop.iter().copied().chain(rest) {
+        if need(&show) <= width {
+            break;
+        }
+        show[i] = false;
+    }
+    show
 }
 
 pub fn contains_ci(hay: &str, needle_lower: &str) -> bool {
@@ -171,20 +211,8 @@ impl<R: Row> Table<R> {
         self.view.get(self.sel).map(|&i| &self.rows[i])
     }
 
-    pub fn rows(&self) -> &[R] {
-        &self.rows
-    }
-
-    pub fn len(&self) -> usize {
-        self.view.len()
-    }
-
     pub fn editing(&self) -> bool {
         self.editing
-    }
-
-    pub fn filter(&self) -> &str {
-        &self.filter
     }
 
     /// The body area this table will render into (including borders).
@@ -320,11 +348,11 @@ impl<R: Row> Table<R> {
         title: Line<'_>,
         show: impl Fn(usize, &Column) -> bool,
     ) {
-        let cols: Vec<(usize, &Column)> = R::columns()
-            .iter()
-            .enumerate()
-            .filter(|(i, c)| show(*i, c))
-            .collect();
+        let all = R::columns();
+        let shown = all.iter().enumerate().map(|(i, c)| show(i, c)).collect();
+        let shown = fit(all, shown, R::drop_order(), area.width);
+        let cols: Vec<(usize, &Column)> =
+            all.iter().enumerate().filter(|(i, _)| shown[*i]).collect();
 
         let mut title_spans = title.spans;
         title_spans.push(Span::styled(

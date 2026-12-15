@@ -18,7 +18,7 @@ use kube::api::{Api, Patch, PatchParams};
 use kube::runtime::reflector::Store;
 use kube::runtime::watcher;
 use ratatui::Frame;
-use ratatui::layout::Constraint::{self, Fill, Length};
+use ratatui::layout::Constraint::{Fill, Length};
 use ratatui::layout::{Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph};
@@ -450,37 +450,15 @@ impl<T: TabCols> Row for NodeRow<T> {
             .map_or_else(Line::default, |&f| self.0.cell(f))
     }
 
+    fn drop_order() -> &'static [usize] {
+        T::DROP
+    }
+
     fn sort_key(&self, col: usize) -> SortKey<'_> {
         T::FIELDS
             .get(col)
             .map_or(SortKey::Num(0.0), |&f| self.0.sort_key(f))
     }
-}
-
-/// Which columns fit in `width`, dropping `drop` in order until they do.
-/// Fill columns count as `min_fill` wide.
-pub fn visible(cols: &[Column], drop: &[usize], width: u16, min_fill: u16) -> Vec<bool> {
-    let w = |c: &Column| match c.width {
-        Constraint::Length(n) | Constraint::Max(n) | Constraint::Min(n) => n,
-        _ => min_fill,
-    };
-    let need = |show: &[bool]| {
-        let (n, sum) = cols
-            .iter()
-            .zip(show)
-            .filter(|(_, s)| **s)
-            .fold((0u16, 0u16), |(n, s), (c, _)| (n + 1, s + w(c)));
-        // borders + highlight symbol + 2-col spacing
-        sum + 3 + 2 * n.saturating_sub(1)
-    };
-    let mut show = vec![true; cols.len()];
-    for &i in drop {
-        if need(&show) <= width {
-            break;
-        }
-        show[i] = false;
-    }
-    show
 }
 
 // ------------------------------------------------------------- summary
@@ -1127,9 +1105,9 @@ impl View for FleetView {
         self.render_summary(f, top);
         let title = self.tabs_title();
         match self.tab {
-            Tab::Gpu => render_tab(&self.gpu, f, body, title),
-            Tab::Cpu => render_tab(&self.cpu, f, body, title),
-            Tab::All => render_tab(&self.all, f, body, title),
+            Tab::Gpu => self.gpu.render(f, body, title, false),
+            Tab::Cpu => self.cpu.render(f, body, title, false),
+            Tab::All => self.all.render(f, body, title, false),
         }
     }
 
@@ -1142,14 +1120,11 @@ impl View for FleetView {
     }
 }
 
-fn render_tab<T: TabCols>(t: &Table<NodeRow<T>>, f: &mut Frame, area: Rect, title: Line<'_>) {
-    let show = visible(T::COLUMNS, T::DROP, area.width, 18);
-    t.render_cols(f, area, title, |i, _| show[i]);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::widgets::table::fit;
+    use ratatui::layout::Constraint;
 
     #[test]
     fn tab_columns_line_up() {
@@ -1160,9 +1135,9 @@ mod tests {
 
     #[test]
     fn narrow_terminals_drop_low_priority_columns() {
-        let wide = visible(GpuTab::COLUMNS, GpuTab::DROP, 220, 18);
+        let wide = fit(GpuTab::COLUMNS, vec![true; 11], GpuTab::DROP, 220);
         assert!(wide.iter().all(|s| *s));
-        let narrow = visible(GpuTab::COLUMNS, GpuTab::DROP, 120, 18);
+        let narrow = fit(GpuTab::COLUMNS, vec![true; 11], GpuTab::DROP, 120);
         assert!(narrow[0] && narrow[8], "NODE and FLAGS always stay");
         assert!(!narrow[9] && !narrow[10], "STATUS and AGE go first");
         for w in [100, 120, 160, 220] {
@@ -1171,7 +1146,7 @@ mod tests {
                 (CpuTab::COLUMNS, CpuTab::DROP),
                 (AllTab::COLUMNS, AllTab::DROP),
             ] {
-                let show = visible(cols, drop, w, 18);
+                let show = fit(cols, vec![true; cols.len()], drop, w);
                 let n = show.iter().filter(|s| **s).count() as u16;
                 let sum: u16 = cols
                     .iter()
@@ -1182,11 +1157,7 @@ mod tests {
                         _ => 18,
                     })
                     .sum();
-                assert!(
-                    sum + 3 + 2 * (n - 1) <= w
-                        || show.iter().filter(|s| !**s).count() == drop.len(),
-                    "fits at {w}"
-                );
+                assert!(sum + 3 + 2 * (n - 1) <= w, "fits at {w}");
             }
         }
     }
@@ -1246,7 +1217,7 @@ mod tests {
         v.rebuild();
         let warm = t.elapsed();
         eprintln!("cold aggregate {cold:?}, warm aggregate+rebuild {warm:?}");
-        assert_eq!(v.gpu.len(), 2000);
+        assert_eq!(v.gpu.selected().map(|r| r.0.name.as_str()), Some("node-0"));
         assert_eq!(v.summary.gpu_alloc, 2000 * 8);
     }
 
