@@ -114,8 +114,8 @@ impl Row for PodRow {
     }
 
     fn drop_order() -> &'static [usize] {
-        // IP, MEM, CPU, NODE, RESTARTS, NAMESPACE
-        &[8, 7, 6, 9, 4, 0]
+        // IP, MEM, CPU, RESTARTS, NODE, NAMESPACE
+        &[8, 7, 6, 4, 9, 0]
     }
 
     fn cell(&self, col: usize) -> Line<'_> {
