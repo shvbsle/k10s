@@ -26,7 +26,7 @@ use crate::views::pods::{PodRow, PodsKind};
 use crate::views::resource::{Kind, display_name, kubectl_edit, to_value};
 use crate::views::{describe::DescribeView, yaml::YamlView};
 use crate::widgets::bar;
-use crate::widgets::table::Table;
+use crate::widgets::table::{Column, Table, col, fit};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Focus {
@@ -417,6 +417,10 @@ impl NodeView {
         };
         let idle = kitty::idle_gpus(self.req.gpus, t).unwrap_or(0);
         const FIXED: u16 = 3 + 16 + 21 + 5 + 5;
+        // Too narrow for full bars and the history (80-column terminals):
+        // short bars, memory as a percentage, no history.
+        let compact = area.width < 2 + FIXED + 5 + 8;
+        let (sm_bar, sm_w, mem_w) = if compact { (3, 8, 8) } else { (10, 16, 21) };
         let spark_w = area.width.saturating_sub(4 + FIXED + 5).clamp(4, 60) as usize;
         let empty = fleet::Ring::default();
         let rows = t
@@ -436,7 +440,7 @@ impl NodeView {
                         } else {
                             theme::util(u)
                         };
-                        let mut l = bar(u / 100.0, 10, color);
+                        let mut l = bar(u / 100.0, sm_bar, color);
                         l.spans.push(Span::styled(
                             format!(" {u:>3.0}%"),
                             if low && idle > 0 {
@@ -450,6 +454,12 @@ impl NodeView {
                     None => Line::styled("—", theme::faint()),
                 };
                 let mem = match (g.mem_ratio(), g.mem_used, g.mem_total) {
+                    (Some(r), _, _) if compact => {
+                        let mut l = bar(r, 3, theme::GPU);
+                        l.spans
+                            .push(Span::styled(format!(" {:>3.0}%", r * 100.0), theme::dim()));
+                        l
+                    }
                     (Some(r), Some(u), Some(tot)) => {
                         let mut l = bar(r, 6, theme::GPU);
                         l.spans.push(Span::styled(
@@ -472,33 +482,43 @@ impl NodeView {
                     Some(u) if u < kitty::BUSY_UTIL && idle > 0 => theme::fg(theme::BAD),
                     _ => theme::dim(),
                 };
-                TRow::new(vec![
+                let mut cells = vec![
                     Cell::from(Span::styled(id.to_string(), theme::fg(theme::GPU))),
                     Cell::from(util),
                     Cell::from(Span::styled(spark(hist, spark_w), spark_style)),
                     Cell::from(mem),
                     Cell::from(temp),
                     Cell::from(power),
-                ])
+                ];
+                if compact {
+                    cells.remove(2);
+                }
+                TRow::new(cells)
             });
+        let mut heads = vec!["GPU", "SM UTIL", "HISTORY", "MEMORY", "TEMP", "POWER"];
+        let mut widths = vec![
+            Length(3),
+            Length(sm_w),
+            Fill(1),
+            Length(mem_w),
+            Length(4),
+            Length(5),
+        ];
+        if compact {
+            heads[1] = "SM";
+            heads[3] = "MEM";
+            heads.remove(2);
+            widths.remove(2);
+        }
         let header = TRow::new(
-            ["GPU", "SM UTIL", "HISTORY", "MEMORY", "TEMP", "POWER"]
+            heads
+                .into_iter()
                 .map(|h| Cell::from(Span::styled(h, theme::header()))),
         );
-        let table = TTable::new(
-            rows,
-            [
-                Length(3),
-                Length(16),
-                Fill(1),
-                Length(21),
-                Length(5),
-                Length(5),
-            ],
-        )
-        .header(header)
-        .block(block)
-        .column_spacing(1);
+        let table = TTable::new(rows, widths)
+            .header(header)
+            .block(block)
+            .column_spacing(1);
         f.render_widget(table, area);
     }
 
@@ -506,6 +526,13 @@ impl NodeView {
         let Some(t) = self.tele() else { return };
         let local = kitty::job_medians(t.ranks.iter());
         let block = self.panel(format!("ranks {}", t.ranks.len()), Focus::Ranks);
+        // OUT SEGS, TX QUEUE, PID, RETRANS go first when narrow.
+        let show = fit(
+            RANK_COLUMNS,
+            vec![true; RANK_COLUMNS.len()],
+            &[7, 8, 3, 6],
+            area.width,
+        );
         let rows = t
             .ranks
             .iter()
@@ -542,7 +569,7 @@ impl NodeView {
                     _ => Span::styled("—", theme::faint()),
                 };
                 let opt = |v: Option<u32>| v.map_or("—".to_string(), |v| v.to_string());
-                TRow::new(vec![
+                let cells = vec![
                     Cell::from(Span::styled(
                         if slow { "⚠" } else { " " },
                         theme::bold(theme::BAD),
@@ -565,39 +592,32 @@ impl NodeView {
                         Some(q) => Span::styled(format::bytes(q), theme::dim()),
                         None => Span::styled("—", theme::faint()),
                     }),
-                ])
+                ];
+                TRow::new(
+                    cells
+                        .into_iter()
+                        .zip(&show)
+                        .filter(|(_, s)| **s)
+                        .map(|(c, _)| c),
+                )
             });
         let header = TRow::new(
-            [
-                "",
-                "JOB",
-                "RANK",
-                "PID",
-                "RTT",
-                "VS MEDIAN",
-                "RETRANS",
-                "OUT SEGS",
-                "TX QUEUE",
-            ]
-            .map(|h| Cell::from(Span::styled(h, theme::header()))),
+            RANK_COLUMNS
+                .iter()
+                .zip(&show)
+                .filter(|(_, s)| **s)
+                .map(|(c, _)| Cell::from(Span::styled(c.name, theme::header()))),
         );
-        let table = TTable::new(
-            rows,
-            [
-                Length(1),
-                Max(28),
-                Length(5),
-                Length(7),
-                Length(7),
-                Length(16),
-                Length(8),
-                Length(10),
-                Length(8),
-            ],
-        )
-        .header(header)
-        .block(block)
-        .column_spacing(2);
+        let widths: Vec<_> = RANK_COLUMNS
+            .iter()
+            .zip(&show)
+            .filter(|(_, s)| **s)
+            .map(|(c, _)| c.width)
+            .collect();
+        let table = TTable::new(rows, widths)
+            .header(header)
+            .block(block)
+            .column_spacing(2);
         f.render_widget(table, area);
     }
 
@@ -649,6 +669,18 @@ impl NodeView {
 }
 
 /// Data rows that fit in a bordered table with a header.
+const RANK_COLUMNS: &[Column] = &[
+    col("", Length(1)),
+    col("JOB", Max(28)),
+    col("RANK", Length(5)),
+    col("PID", Length(7)),
+    col("RTT", Length(7)),
+    col("VS MEDIAN", Length(16)),
+    col("RETRANS", Length(8)),
+    col("OUT SEGS", Length(10)),
+    col("TX QUEUE", Length(8)),
+];
+
 fn rows_in(area: Rect) -> usize {
     area.height.saturating_sub(3) as usize
 }
