@@ -30,7 +30,7 @@ data:
           echo "gpu.sm_utilization{$L} $u"
           echo "gpu.memory_utilization{$L} $((u * 6 / 10))"
           echo "gpu.memory_total{$L} 85899345920"
-          echo "gpu.memory_used{$L} $(awk "BEGIN{printf \"%d\", 85899345920*$m}")"
+          echo "gpu.memory_used{$L} $(awk "BEGIN{printf \"%.0f\", 85899345920*$m}")"
           echo "gpu.power_draw_watts{$L} $p"
           echo "gpu.temperature_c{$L} $((35 + u / 2 + RANDOM % 5))"
           i=$((i + 1))
@@ -73,6 +73,7 @@ spec:
         app.kubernetes.io/instance: kitty
         app.kubernetes.io/part-of: k10s
     spec:
+      terminationGracePeriodSeconds: 1
       tolerations:
         - operator: Exists
       containers:
