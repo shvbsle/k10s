@@ -79,6 +79,12 @@ pub trait Kind: Send + 'static {
     fn namespaced(&self) -> bool {
         true
     }
+
+    /// A namespace this view is pinned to regardless of the app's (pods of
+    /// one workload). Pinned views keep their title and rows on `:ns`.
+    fn pinned(&self) -> Option<&str> {
+        None
+    }
 }
 
 pub struct ResourceView<T: Kind> {
@@ -156,12 +162,14 @@ impl<T: Kind> View for ResourceView<T> {
 
     fn start(&mut self, ctx: &Ctx, tx: ViewTx) {
         self.tasks = Tasks::default();
-        self.table.loading = true;
+        self.table.reset();
         let ns = if self.kind.namespaced() {
             ctx.namespace.as_deref()
         } else {
             None
         };
+        self.table.hide_ns =
+            ns.is_some() || !self.kind.namespaced() || self.kind.pinned().is_some();
         let api = self.kind.api(&ctx.client, ns);
         self.store = Some(reflect(api, self.kind.watch_config(), tx, &mut self.tasks));
     }
@@ -210,17 +218,17 @@ impl<T: Kind> View for ResourceView<T> {
     }
 
     fn render(&self, f: &mut Frame, area: Rect, ctx: &Ctx) {
-        let scope = if self.kind.namespaced() {
-            ctx.ns_label()
-        } else {
-            "cluster"
+        let pinned = self.kind.pinned();
+        let scope = match (self.kind.namespaced(), pinned) {
+            (false, _) => "cluster",
+            (true, Some(ns)) => ns,
+            (true, None) => ctx.ns_label(),
         };
         let title = Line::from(vec![
             Span::styled(format!(" {} ", self.kind.title()), theme::bold(theme::FG)),
             Span::styled(format!("‹{scope}›"), theme::fg(theme::ACCENT)),
         ]);
-        let hide_ns = !self.kind.namespaced() || ctx.namespace.is_some();
-        self.table.render(f, area, title, hide_ns);
+        self.table.render(f, area, title);
     }
 
     fn captures_input(&self) -> bool {
@@ -228,7 +236,7 @@ impl<T: Kind> View for ResourceView<T> {
     }
 
     fn namespaced(&self) -> bool {
-        self.kind.namespaced()
+        self.kind.namespaced() && self.kind.pinned().is_none()
     }
 }
 

@@ -57,6 +57,10 @@ pub struct LogsView {
     /// Per stream: lines arrived since the last "stream ended" separator,
     /// so a stream that keeps failing to connect adds just one.
     fresh: Vec<bool>,
+    /// Per stream: the last error written into the log, so a stream that
+    /// keeps failing the same way (image pull, pending pod) says why once
+    /// instead of only ever showing "reconnecting".
+    errors: Vec<Option<String>>,
     previous: bool,
 
     ring: Ring,
@@ -116,6 +120,7 @@ impl LogsView {
             multi,
             states: vec![StreamState::Connecting; targets.len()],
             fresh: vec![false; targets.len()],
+            errors: vec![None; targets.len()],
             targets,
             requested,
             containers: Vec::new(),
@@ -149,6 +154,7 @@ impl LogsView {
         self.follow = true;
         self.states = vec![StreamState::Connecting; self.targets.len()];
         self.fresh = vec![false; self.targets.len()];
+        self.errors = vec![None; self.targets.len()];
         for (i, t) in self.targets.iter().enumerate() {
             let spec = Spec {
                 pod: t.pod.clone(),
@@ -484,6 +490,7 @@ impl View for LogsView {
             h.push(("p", "previous"));
         }
         h.push(("^s", "save"));
+        h.push(("h/l", "pan"));
         h
     }
 
@@ -503,11 +510,19 @@ impl View for LogsView {
         match msg.ev {
             Ev::Lines(lines) => self.keep_anchor(|v| {
                 v.fresh[stream] = true;
+                v.errors[stream] = None;
                 for raw in lines {
                     v.push(Entry::new(stream, raw));
                 }
             }),
             Ev::State(state) => {
+                if let StreamState::Error(e) = &state
+                    && self.errors[stream].as_ref() != Some(e)
+                {
+                    self.errors[stream] = Some(e.clone());
+                    let text = format!("──── {e} ────");
+                    self.keep_anchor(|v| v.push(Entry::marker(stream, &text)));
+                }
                 if matches!(state, StreamState::Reconnecting(_)) && self.fresh[stream] {
                     self.fresh[stream] = false;
                     self.keep_anchor(|v| {

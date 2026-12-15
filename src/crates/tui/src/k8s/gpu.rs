@@ -132,25 +132,6 @@ pub fn holds_resources(pod: &Pod) -> bool {
     )
 }
 
-/// Sum of requests per node name, over pods that hold resources.
-pub fn requests_by_node<'a>(pods: impl IntoIterator<Item = &'a Pod>) -> BTreeMap<String, Requests> {
-    let mut out: BTreeMap<String, Requests> = BTreeMap::new();
-    for pod in pods {
-        let Some(node) = pod.spec.as_ref().and_then(|s| s.node_name.as_ref()) else {
-            continue;
-        };
-        if !holds_resources(pod) {
-            continue;
-        }
-        let r = pod_requests(pod);
-        let e = out.entry(node.clone()).or_default();
-        e.gpus += r.gpus;
-        e.cpu_millis += r.cpu_millis;
-        e.mem_bytes += r.mem_bytes;
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,8 +171,8 @@ mod tests {
             "spec": {"nodeName": "n1", "containers": [{"name": "a", "resources": {"limits": {"nvidia.com/gpu": "2"}}}]},
             "status": {"phase": "Running"}
         }));
-        let by_node = requests_by_node([&done, &running]);
-        assert_eq!(by_node["n1"].gpus, 2);
+        assert!(!holds_resources(&done));
+        assert!(holds_resources(&running));
     }
 
     #[test]

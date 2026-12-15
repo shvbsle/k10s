@@ -34,7 +34,8 @@ struct Entry {
 enum Mode {
     Normal,
     Command(String),
-    Help,
+    /// Help modal, scrolled down this many lines.
+    Help(u16),
     Confirm(Confirm),
 }
 
@@ -49,6 +50,8 @@ pub struct App {
     server: Result<String, String>,
     history: Vec<String>,
     history_pos: usize,
+    /// Tab cycling: the typed prefix and the index of the candidate shown.
+    tab: Option<(String, usize)>,
     /// Namespaces, for `:ns <tab>` completion.
     namespaces: Option<Store<Namespace>>,
     app_tasks: Tasks,
@@ -75,6 +78,7 @@ impl App {
             server: Err("connecting…".into()),
             history: Vec::new(),
             history_pos: 0,
+            tab: None,
             namespaces: None,
             app_tasks: Tasks::default(),
             body: Rect::default(),
@@ -172,7 +176,9 @@ impl App {
                 ratatui::restore();
                 let status = cmd.status();
                 *terminal = ratatui::init();
-                terminal.clear()?;
+                // Not `terminal.clear()`: it queries the cursor position,
+                // which times out and killed the app after every exec/edit.
+                ratatui::backend::Backend::clear(terminal.backend_mut())?;
                 events = EventStream::new();
                 match status {
                     Ok(s) if s.success() => {}
@@ -221,12 +227,19 @@ impl App {
             return None;
         }
         match std::mem::replace(&mut self.mode, Mode::Normal) {
-            Mode::Help => {
-                // Any key closes help.
+            Mode::Help(top) => {
+                // j/k scroll when it doesn't fit; any other key closes.
+                match key.code {
+                    KeyCode::Char('j') | KeyCode::Down => self.mode = Mode::Help(top + 1),
+                    KeyCode::Char('k') | KeyCode::Up => {
+                        self.mode = Mode::Help(top.saturating_sub(1))
+                    }
+                    _ => {}
+                }
                 return None;
             }
             Mode::Confirm(c) => {
-                if matches!(key.code, KeyCode::Char('y' | 'Y') | KeyCode::Enter) {
+                if matches!(key.code, KeyCode::Char('y' | 'Y')) {
                     (c.on_yes)(&self.ctx);
                 }
                 return None;
@@ -247,7 +260,7 @@ impl App {
                     return None;
                 }
                 KeyCode::Char('?') => {
-                    self.mode = Mode::Help;
+                    self.mode = Mode::Help(0);
                     return None;
                 }
                 KeyCode::Char('q') => {
@@ -282,8 +295,6 @@ impl App {
             Action::None => {}
             Action::Unhandled => {}
             Action::Push(v) => self.push(v),
-            Action::Pop => self.pop_or_quit(),
-            Action::Quit => self.quit = true,
             Action::Command(c) => self.run_command(&c),
             Action::Confirm(c) => self.mode = Mode::Confirm(c),
             Action::Suspend(c) => return Some(c),
@@ -292,6 +303,9 @@ impl App {
     }
 
     fn on_command_key(&mut self, mut input: String, key: KeyEvent) {
+        if !matches!(key.code, KeyCode::Tab | KeyCode::Right) {
+            self.tab = None;
+        }
         match key.code {
             KeyCode::Esc => return,
             KeyCode::Enter => {
@@ -304,9 +318,19 @@ impl App {
                 return;
             }
             KeyCode::Tab | KeyCode::Right => {
-                if let Some(s) = self.complete(&input) {
-                    input = s;
+                // Repeated Tab cycles through every candidate for what was
+                // typed, e.g. `:ns k` -> k10s, kube-node-lease, kube-public...
+                let (prefix, i) = match self.tab.take() {
+                    Some((p, i)) if self.candidates(&p).get(i) == Some(&input) => (p, i + 1),
+                    _ => (input.clone(), 0),
+                };
+                let c = self.candidates(&prefix);
+                if !c.is_empty() {
+                    input = c[i % c.len()].clone();
+                    self.tab = Some((prefix, i % c.len()));
                 }
+                self.mode = Mode::Command(input);
+                return;
             }
             KeyCode::Up if self.history_pos > 0 => {
                 self.history_pos -= 1;
@@ -469,7 +493,7 @@ impl App {
         }
         self.draw_footer(f, footer);
         match &self.mode {
-            Mode::Help => self.draw_help(f, body),
+            Mode::Help(top) => self.draw_help(f, body, *top),
             Mode::Confirm(c) => draw_confirm(f, body, &c.prompt),
             _ => {}
         }
@@ -512,6 +536,7 @@ impl App {
         if let Mode::Command(input) = &self.mode {
             let ghost = self
                 .complete(input)
+                .filter(|_| !input.is_empty())
                 .and_then(|c| c.strip_prefix(input.as_str()).map(String::from))
                 .unwrap_or_default();
             let line = Line::from(vec![
@@ -525,23 +550,52 @@ impl App {
             return;
         }
 
+        // Breadcrumbs; when they would crowd out `? help`, the oldest
+        // ones after the root collapse into `…`.
+        let all: Vec<String> = self.stack.iter().map(|e| e.view.title()).collect();
+        let crumbs = |from: usize| -> Vec<String> {
+            if from <= 1 {
+                return all.clone();
+            }
+            let mut t = vec![all[0].clone(), "…".into()];
+            t.extend_from_slice(&all[from..]);
+            t
+        };
+        let width = |t: &[String]| t.iter().map(|t| t.chars().count() + 3).sum::<usize>();
+        let max = (area.width as usize).saturating_sub(10);
+        let mut from = 1;
+        while from + 1 < all.len() && width(&crumbs(from)) > max {
+            from += 1;
+        }
+        let titles = crumbs(from);
         let mut spans = Vec::new();
-        for (i, e) in self.stack.iter().enumerate() {
+        let n = titles.len();
+        for (i, t) in titles.into_iter().enumerate() {
             if i > 0 {
                 spans.push(Span::styled(" › ", theme::faint()));
             }
-            let style = if i + 1 == self.stack.len() {
+            let style = if i + 1 == n {
                 theme::bold(theme::ACCENT)
             } else {
                 theme::dim()
             };
-            spans.push(Span::styled(e.view.title(), style));
+            spans.push(Span::styled(t, style));
         }
         spans.push(Span::raw("   "));
         if let Some(e) = self.stack.last() {
+            // Hints that don't fit are dropped whole, keeping `? help`
+            // visible; the help modal lists them all.
+            let mut room =
+                (area.width as usize).saturating_sub(Line::from(spans.clone()).width() + 6);
             for (k, what) in e.view.hints() {
+                let hint = format!(" {what}  ");
+                let w = Span::raw(k).width() + Span::raw(&hint).width();
+                if w > room {
+                    break;
+                }
+                room -= w;
                 spans.push(Span::styled(k, theme::key()));
-                spans.push(Span::styled(format!(" {what}  "), theme::dim()));
+                spans.push(Span::styled(hint, theme::dim()));
             }
         }
         spans.push(Span::styled("?", theme::key()));
@@ -565,7 +619,7 @@ impl App {
         }
     }
 
-    fn draw_help(&self, f: &mut Frame, area: Rect) {
+    fn draw_help(&self, f: &mut Frame, area: Rect, top: u16) {
         let mut lines = vec![section("global")];
         let global: &[(&str, &str)] = &[
             (":", "command palette (⇥ completes)"),
@@ -575,6 +629,7 @@ impl App {
             ("ctrl-c", "quit"),
             ("j k ↑ ↓", "move"),
             ("g G", "top / bottom"),
+            ("space ^f ^b", "page down / up"),
             ("/", "filter or search"),
             ("< > !", "sort column / reverse"),
         ];
@@ -602,29 +657,43 @@ impl App {
         lines.push(keyline(":<resource>", "any resource or CRD (:nodepools)"));
         lines.push(keyline(":quit", "quit"));
 
-        let one_col = left.len() + 1 + lines.len() + 2 <= area.height as usize;
-        let (columns, w) = if one_col {
+        let width = |c: &[Line]| c.iter().map(Line::width).max().unwrap_or(0) as u16 + 2;
+        let (wl, wr) = (width(&left), width(&lines));
+        let two_col =
+            wl + wr <= area.width && left.len().max(lines.len()) + 2 <= area.height as usize;
+        let (columns, w) = if two_col {
+            (vec![left, lines], wl + wr)
+        } else {
             let mut all = left;
             all.push(Line::default());
             all.extend(lines);
-            (vec![all], 64)
-        } else {
-            (vec![left, lines], 128)
+            (vec![all], wl.max(wr))
         };
-        let tallest = columns.iter().map(Vec::len).max().unwrap_or(0);
-        let r = centered(area, w, (tallest as u16 + 2).min(area.height));
+        let tallest = columns.iter().map(Vec::len).max().unwrap_or(0) as u16;
+        let r = centered(area, w, tallest + 2);
+        // When it still doesn't fit, j/k scroll (clamped here, not stored).
+        let top = top.min((tallest + 2).saturating_sub(r.height));
+        let mut title = vec![Span::styled(" help ", theme::bold(theme::ACCENT))];
+        if tallest + 2 > r.height {
+            title.push(Span::styled("j/k scroll ", theme::dim()));
+        }
         f.render_widget(Clear, r);
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(theme::fg(theme::ACCENT))
-            .title(Span::styled(" help ", theme::bold(theme::ACCENT)))
+            .title(Line::from(title))
             .style(Style::new().bg(theme::PANEL_BG));
         let inner = block.inner(r);
         f.render_widget(block, r);
-        let n = columns.len() as u32;
-        let cells = Layout::horizontal((0..n).map(|_| Constraint::Ratio(1, n))).split(inner);
-        for (col, cell) in columns.into_iter().zip(cells.iter()) {
-            f.render_widget(Paragraph::new(col), *cell);
+        let cells = if two_col {
+            Layout::horizontal([Constraint::Length(wl), Constraint::Fill(1)])
+                .split(inner)
+                .to_vec()
+        } else {
+            vec![inner]
+        };
+        for (col, cell) in columns.into_iter().zip(cells) {
+            f.render_widget(Paragraph::new(col).scroll((top, 0)), cell);
         }
     }
 }
@@ -641,7 +710,7 @@ fn section(title: &str) -> Line<'static> {
 fn alias_key(names: &[&str]) -> String {
     let mut key = String::new();
     for n in names {
-        if key.is_empty() || key.len() + n.len() + 2 <= 20 {
+        if key.is_empty() || key.len() + n.len() + 2 <= 19 {
             if !key.is_empty() {
                 key.push(' ');
             }
@@ -654,7 +723,7 @@ fn alias_key(names: &[&str]) -> String {
 
 fn keyline(k: &str, v: &str) -> Line<'static> {
     Line::from(vec![
-        Span::styled(format!("   {k:<22}"), theme::key()),
+        Span::styled(format!("  {k:<19} "), theme::key()),
         Span::styled(v.to_string(), theme::dim()),
     ])
 }

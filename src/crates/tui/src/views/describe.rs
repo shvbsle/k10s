@@ -194,6 +194,7 @@ impl View for DescribeView {
             ("n/N", "next/prev"),
             ("w", "wrap"),
             ("#", "line numbers"),
+            ("h/l", "pan"),
         ]
     }
 

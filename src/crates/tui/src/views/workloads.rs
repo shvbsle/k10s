@@ -24,7 +24,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::k8s::{format, gpu, watch};
+use crate::k8s::{format, gpu, pod, watch};
 use crate::theme;
 use crate::view::{Action, Confirm, Ctx, Hint, Level, Msg, Payload, Tasks, View, ViewTx};
 use crate::views::logs::{LogTarget, LogsView};
@@ -244,7 +244,10 @@ impl View for PodLogsView {
                 let mut items = l.items;
                 // Training ranks read better as rank-N than as pod hashes.
                 let rank = |p: &Pod| -> Option<u32> {
-                    p.labels().get("batch.kubernetes.io/job-completion-index")?.parse().ok()
+                    p.labels()
+                        .get("batch.kubernetes.io/job-completion-index")?
+                        .parse()
+                        .ok()
                 };
                 items.sort_by_key(|p| (rank(p), p.name_any()));
                 items
@@ -252,7 +255,9 @@ impl View for PodLogsView {
                     .map(|p| LogTarget {
                         namespace: p.namespace().unwrap_or_default(),
                         pod: p.name_any(),
-                        container: None,
+                        // The API refuses multi-container pods without
+                        // one; take the default like kubectl does.
+                        container: pod::containers(p).into_iter().next(),
                         tag: rank(p).map(|r| format!("rank-{r}")),
                     })
                     .collect()
@@ -273,8 +278,7 @@ impl View for PodLogsView {
         };
         match payload.0 {
             Ok(t) if t.is_empty() => self.error = Some(format!("no pods match {}", self.labels)),
-            Ok(mut t) => {
-                t.sort_by(|a, b| a.pod.cmp(&b.pod));
+            Ok(t) => {
                 let mut v = LogsView::multi(self.title.clone(), t);
                 if let Some((ctx, tx)) = self.ctx.take() {
                     v.start(&ctx, tx);
@@ -363,6 +367,8 @@ pub trait Workload:
     const TITLE: &'static str;
     const COLUMNS: &'static [Column];
     const FIELDS: &'static [Field];
+    /// Columns to hide first on narrow terminals (see `Row::drop_order`).
+    const DROP: &'static [usize] = &[];
     /// `+`/`-` patch spec.replicas.
     const SCALABLE: bool;
     /// `r` patches the template's restartedAt annotation.
@@ -400,6 +406,10 @@ impl<W: Workload> WorkloadRow<W> {
 impl<W: Workload> Row for WorkloadRow<W> {
     fn columns() -> &'static [Column] {
         W::COLUMNS
+    }
+
+    fn drop_order() -> &'static [usize] {
+        W::DROP
     }
 
     fn id(&self) -> &str {
@@ -540,6 +550,8 @@ const DEPLOY_COLUMNS: &[Column] = &[
 impl Workload for Deployment {
     const TITLE: &'static str = "deployments";
     const COLUMNS: &'static [Column] = DEPLOY_COLUMNS;
+    // UP-TO-DATE, AVAILABLE
+    const DROP: &'static [usize] = &[3, 4];
     const FIELDS: &'static [Field] = &[
         Field::Ns,
         Field::Name,
@@ -629,6 +641,8 @@ const DS_COLUMNS: &[Column] = &[
 impl Workload for DaemonSet {
     const TITLE: &'static str = "daemonsets";
     const COLUMNS: &'static [Column] = DS_COLUMNS;
+    // UP-TO-DATE, AVAILABLE, CURRENT, DESIRED
+    const DROP: &'static [usize] = &[5, 6, 3, 2];
     const FIELDS: &'static [Field] = &[
         Field::Ns,
         Field::Name,
@@ -676,6 +690,8 @@ const RS_COLUMNS: &[Column] = &[
 impl Workload for ReplicaSet {
     const TITLE: &'static str = "replicasets";
     const COLUMNS: &'static [Column] = RS_COLUMNS;
+    // CURRENT, DESIRED
+    const DROP: &'static [usize] = &[3, 2];
     const FIELDS: &'static [Field] = &[
         Field::Ns,
         Field::Name,
@@ -805,6 +821,11 @@ const JOB_COLUMNS: &[Column] = &[
 impl Row for JobRow {
     fn columns() -> &'static [Column] {
         JOB_COLUMNS
+    }
+
+    fn drop_order() -> &'static [usize] {
+        // DURATION, FAILED, ACTIVE, NAMESPACE
+        &[6, 4, 3, 0]
     }
 
     fn id(&self) -> &str {
@@ -955,6 +976,11 @@ const CJ_COLUMNS: &[Column] = &[
 impl Row for CronJobRow {
     fn columns() -> &'static [Column] {
         CJ_COLUMNS
+    }
+
+    fn drop_order() -> &'static [usize] {
+        // LAST SCHEDULE, SUSPEND, ACTIVE, NAMESPACE
+        &[5, 3, 4, 0]
     }
 
     fn id(&self) -> &str {

@@ -281,6 +281,7 @@ impl GenericView {
 
     fn watch(&mut self, client: Client, ns: Option<String>, tx: ViewTx) {
         let Some(info) = &self.api else { return };
+        self.table.hide_ns = ns.is_some() || !info.namespaced;
         let api = match (&ns, info.namespaced) {
             (Some(ns), true) => Api::namespaced_with(client, ns, &info.ar),
             _ => Api::all_with(client, &info.ar),
@@ -400,7 +401,7 @@ impl View for GenericView {
 
     fn start(&mut self, ctx: &Ctx, tx: ViewTx) {
         self.tasks = Tasks::default();
-        self.table.loading = true;
+        self.table.reset();
         let ns = ctx.namespace.clone();
         if self.api.is_some() {
             return self.watch(ctx.client.clone(), ns, tx);
@@ -497,8 +498,7 @@ impl View for GenericView {
         if let Some(a) = self.api.as_ref().filter(|a| !a.ar.group.is_empty()) {
             spans.push(Span::styled(format!(" {}", a.ar.api_version), theme::dim()));
         }
-        let hide_ns = !namespaced || ctx.namespace.is_some();
-        self.table.render(f, area, Line::from(spans), hide_ns);
+        self.table.render(f, area, Line::from(spans));
     }
 
     fn captures_input(&self) -> bool {

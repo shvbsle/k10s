@@ -97,6 +97,11 @@ impl Row for ServiceRow {
         SVC_COLUMNS
     }
 
+    fn drop_order() -> &'static [usize] {
+        // SELECTOR, EXTERNAL-IP, AGE, NAMESPACE
+        &[6, 4, 7, 0]
+    }
+
     fn id(&self) -> &str {
         &self.uid
     }
@@ -160,7 +165,8 @@ impl Kind for ServicesKind {
     }
 
     fn on_key(&self, row: &ServiceRow, key: KeyEvent, ctx: &Ctx) -> Option<Action> {
-        (key.code == KeyCode::Enter).then(|| open_pods(&row.namespace, row.selector.clone(), row.name.clone(), ctx))
+        (key.code == KeyCode::Enter)
+            .then(|| open_pods(&row.namespace, row.selector.clone(), row.name.clone(), ctx))
     }
 }
 
@@ -230,6 +236,11 @@ const ING_COLUMNS: &[Column] = &[
 impl Row for IngressRow {
     fn columns() -> &'static [Column] {
         ING_COLUMNS
+    }
+
+    fn drop_order() -> &'static [usize] {
+        // ADDRESS, CLASS, NAMESPACE
+        &[4, 2, 0]
     }
 
     fn id(&self) -> &str {

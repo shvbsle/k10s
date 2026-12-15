@@ -18,7 +18,7 @@ use kube::api::{Api, Patch, PatchParams};
 use kube::runtime::reflector::Store;
 use kube::runtime::watcher;
 use ratatui::Frame;
-use ratatui::layout::Constraint::{self, Fill, Length};
+use ratatui::layout::Constraint::{Fill, Length};
 use ratatui::layout::{Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph};
@@ -372,7 +372,7 @@ impl TabCols for GpuTab {
         col("STATUS", Length(8)),
         col("AGE", Length(5)),
     ];
-    const DROP: &'static [usize] = &[9, 10, 1, 7, 5, 6];
+    const DROP: &'static [usize] = &[9, 10, 1, 7, 5, 6, 2];
 }
 
 impl TabCols for CpuTab {
@@ -396,7 +396,7 @@ impl TabCols for CpuTab {
         col("STATUS", Length(17)),
         col("AGE", Length(5)),
     ];
-    const DROP: &'static [usize] = &[7, 1, 4];
+    const DROP: &'static [usize] = &[7, 1, 4, 5, 3];
 }
 
 impl TabCols for AllTab {
@@ -428,7 +428,7 @@ impl TabCols for AllTab {
         col("STATUS", Length(8)),
         col("AGE", Length(5)),
     ];
-    const DROP: &'static [usize] = &[10, 11, 1, 7, 6, 8, 2];
+    const DROP: &'static [usize] = &[10, 11, 1, 7, 6, 8, 2, 5];
 }
 
 /// A node as one tab shows it. The tab is part of the type, so each tab
@@ -450,37 +450,15 @@ impl<T: TabCols> Row for NodeRow<T> {
             .map_or_else(Line::default, |&f| self.0.cell(f))
     }
 
+    fn drop_order() -> &'static [usize] {
+        T::DROP
+    }
+
     fn sort_key(&self, col: usize) -> SortKey<'_> {
         T::FIELDS
             .get(col)
             .map_or(SortKey::Num(0.0), |&f| self.0.sort_key(f))
     }
-}
-
-/// Which columns fit in `width`, dropping `drop` in order until they do.
-/// Fill columns count as `min_fill` wide.
-pub fn visible(cols: &[Column], drop: &[usize], width: u16, min_fill: u16) -> Vec<bool> {
-    let w = |c: &Column| match c.width {
-        Constraint::Length(n) | Constraint::Max(n) | Constraint::Min(n) => n,
-        _ => min_fill,
-    };
-    let need = |show: &[bool]| {
-        let (n, sum) = cols
-            .iter()
-            .zip(show)
-            .filter(|(_, s)| **s)
-            .fold((0u16, 0u16), |(n, s), (c, _)| (n + 1, s + w(c)));
-        // borders + highlight symbol + 2-col spacing
-        sum + 3 + 2 * n.saturating_sub(1)
-    };
-    let mut show = vec![true; cols.len()];
-    for &i in drop {
-        if need(&show) <= width {
-            break;
-        }
-        show[i] = false;
-    }
-    show
 }
 
 // ------------------------------------------------------------- summary
@@ -779,12 +757,16 @@ impl FleetView {
     fn render_summary(&self, f: &mut Frame, area: Rect) {
         let s = &self.summary;
         let sep = || Span::styled("   ", theme::dim());
+        // Under ~110 columns: shorter bars and fewer words, so both lines
+        // still fit an 80-column terminal.
+        let narrow = area.width < 110;
+        let (bar_w, mem_bar_w) = if narrow { (10, 6) } else { (20, 10) };
         let mut gpu_line = vec![Span::styled(" GPU  ", theme::header())];
         if s.gpu_total > 0 {
             gpu_line.extend(
                 bar(
                     ratio(s.gpu_alloc as f64, s.gpu_total as f64),
-                    20,
+                    bar_w,
                     theme::GPU,
                 )
                 .spans,
@@ -793,7 +775,9 @@ impl FleetView {
                 format!(" {}/{}", s.gpu_alloc, s.gpu_total),
                 theme::bold(theme::FG),
             ));
-            gpu_line.push(Span::styled(" allocated", theme::dim()));
+            if !narrow {
+                gpu_line.push(Span::styled(" allocated", theme::dim()));
+            }
             let free = s.gpu_total - s.gpu_alloc;
             gpu_line.push(sep());
             gpu_line.push(Span::styled(
@@ -809,7 +793,11 @@ impl FleetView {
                 if i > 0 {
                     gpu_line.push(Span::styled(format!("IDLE {i}"), theme::bold(theme::BAD)));
                     gpu_line.push(Span::styled(
-                        format!(" allocated, <{:.0}% SM", kitty::BUSY_UTIL),
+                        if narrow {
+                            format!(" <{:.0}% SM", kitty::BUSY_UTIL)
+                        } else {
+                            format!(" allocated, <{:.0}% SM", kitty::BUSY_UTIL)
+                        },
                         theme::fg(theme::BAD),
                     ));
                 } else {
@@ -823,10 +811,16 @@ impl FleetView {
                     format!("{u:.0}%"),
                     theme::bold(theme::util(u)),
                 ));
-                gpu_line.push(Span::styled(" avg", theme::dim()));
+                if !narrow {
+                    gpu_line.push(Span::styled(" avg", theme::dim()));
+                }
             }
             gpu_line.push(Span::styled(
-                format!("   {} GPU nodes", s.gpu_nodes),
+                format!(
+                    "   {} {}nodes",
+                    s.gpu_nodes,
+                    if narrow { "" } else { "GPU " }
+                ),
                 theme::dim(),
             ));
         } else {
@@ -834,7 +828,14 @@ impl FleetView {
         }
 
         let mut cpu_line = vec![Span::styled(" CPU  ", theme::header())];
-        cpu_line.extend(bar(ratio(s.cpu_req as f64, s.cpu_alloc as f64), 20, theme::CPU).spans);
+        cpu_line.extend(
+            bar(
+                ratio(s.cpu_req as f64, s.cpu_alloc as f64),
+                bar_w,
+                theme::CPU,
+            )
+            .spans,
+        );
         cpu_line.push(Span::styled(
             format!(" {}/{}", format::cpu(s.cpu_req), format::cpu(s.cpu_alloc)),
             theme::bold(theme::FG),
@@ -842,7 +843,7 @@ impl FleetView {
         cpu_line.push(Span::styled(" cores", theme::dim()));
         cpu_line.push(sep());
         cpu_line.push(Span::styled("MEM ", theme::header()));
-        cpu_line.extend(bar(ratio(s.mem_req, s.mem_alloc), 10, theme::CPU).spans);
+        cpu_line.extend(bar(ratio(s.mem_req, s.mem_alloc), mem_bar_w, theme::CPU).spans);
         cpu_line.push(Span::styled(
             format!(
                 " {}/{}",
@@ -852,7 +853,7 @@ impl FleetView {
             theme::bold(theme::FG),
         ));
         cpu_line.push(sep());
-        cpu_line.extend(kitty_spans(s.kitty.as_ref()));
+        cpu_line.extend(kitty_spans(s.kitty.as_ref(), narrow));
 
         let mut lines = vec![Line::from(gpu_line), Line::from(cpu_line)];
         for st in s.stragglers.iter().take(2) {
@@ -916,7 +917,7 @@ impl FleetView {
     }
 }
 
-fn kitty_spans(k: Option<&Option<Coverage>>) -> Vec<Span<'static>> {
+fn kitty_spans(k: Option<&Option<Coverage>>, narrow: bool) -> Vec<Span<'static>> {
     let mut v = vec![Span::styled("kitty ", theme::header())];
     match k {
         None => v.push(Span::styled("discovering…", theme::dim())),
@@ -932,15 +933,17 @@ fn kitty_spans(k: Option<&Option<Coverage>>) -> Vec<Span<'static>> {
             } else {
                 theme::bold(theme::BAD)
             };
-            v.push(Span::styled(
+            let text = if narrow {
+                format!("{}/{}", c.reporting, c.of)
+            } else {
                 format!(
                     "{}/{} {}nodes reporting",
                     c.reporting,
                     c.of,
                     if c.gpu_scope { "GPU " } else { "" }
-                ),
-                style,
-            ));
+                )
+            };
+            v.push(Span::styled(text, style));
             for (e, n) in &c.errors {
                 v.push(Span::styled(format!(" · {n} {e}"), theme::fg(theme::BAD)));
             }
@@ -1127,9 +1130,9 @@ impl View for FleetView {
         self.render_summary(f, top);
         let title = self.tabs_title();
         match self.tab {
-            Tab::Gpu => render_tab(&self.gpu, f, body, title),
-            Tab::Cpu => render_tab(&self.cpu, f, body, title),
-            Tab::All => render_tab(&self.all, f, body, title),
+            Tab::Gpu => self.gpu.render(f, body, title),
+            Tab::Cpu => self.cpu.render(f, body, title),
+            Tab::All => self.all.render(f, body, title),
         }
     }
 
@@ -1142,14 +1145,11 @@ impl View for FleetView {
     }
 }
 
-fn render_tab<T: TabCols>(t: &Table<NodeRow<T>>, f: &mut Frame, area: Rect, title: Line<'_>) {
-    let show = visible(T::COLUMNS, T::DROP, area.width, 18);
-    t.render_cols(f, area, title, |i, _| show[i]);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::widgets::table::fit;
+    use ratatui::layout::Constraint;
 
     #[test]
     fn tab_columns_line_up() {
@@ -1160,9 +1160,9 @@ mod tests {
 
     #[test]
     fn narrow_terminals_drop_low_priority_columns() {
-        let wide = visible(GpuTab::COLUMNS, GpuTab::DROP, 220, 18);
+        let wide = fit(GpuTab::COLUMNS, vec![true; 11], GpuTab::DROP, 220);
         assert!(wide.iter().all(|s| *s));
-        let narrow = visible(GpuTab::COLUMNS, GpuTab::DROP, 120, 18);
+        let narrow = fit(GpuTab::COLUMNS, vec![true; 11], GpuTab::DROP, 120);
         assert!(narrow[0] && narrow[8], "NODE and FLAGS always stay");
         assert!(!narrow[9] && !narrow[10], "STATUS and AGE go first");
         for w in [100, 120, 160, 220] {
@@ -1171,7 +1171,7 @@ mod tests {
                 (CpuTab::COLUMNS, CpuTab::DROP),
                 (AllTab::COLUMNS, AllTab::DROP),
             ] {
-                let show = visible(cols, drop, w, 18);
+                let show = fit(cols, vec![true; cols.len()], drop, w);
                 let n = show.iter().filter(|s| **s).count() as u16;
                 let sum: u16 = cols
                     .iter()
@@ -1179,14 +1179,10 @@ mod tests {
                     .filter(|(_, s)| **s)
                     .map(|(c, _)| match c.width {
                         Constraint::Length(n) => n,
-                        _ => 18,
+                        _ => 24,
                     })
                     .sum();
-                assert!(
-                    sum + 3 + 2 * (n - 1) <= w
-                        || show.iter().filter(|s| !**s).count() == drop.len(),
-                    "fits at {w}"
-                );
+                assert!(sum + 3 + 2 * (n - 1) <= w, "fits at {w}");
             }
         }
     }
@@ -1246,7 +1242,7 @@ mod tests {
         v.rebuild();
         let warm = t.elapsed();
         eprintln!("cold aggregate {cold:?}, warm aggregate+rebuild {warm:?}");
-        assert_eq!(v.gpu.len(), 2000);
+        assert_eq!(v.gpu.selected().map(|r| r.0.name.as_str()), Some("node-0"));
         assert_eq!(v.summary.gpu_alloc, 2000 * 8);
     }
 

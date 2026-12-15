@@ -9,8 +9,8 @@ use ratatui::layout::{Constraint, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Cell, Paragraph, Row as TRow, Scrollbar, ScrollbarOrientation,
-    ScrollbarState, Table as TTable, TableState,
+    Block, BorderType, Cell, HighlightSpacing, Paragraph, Row as TRow, Scrollbar,
+    ScrollbarOrientation, ScrollbarState, Table as TTable, TableState,
 };
 
 use crate::theme;
@@ -27,6 +27,17 @@ pub const fn col(name: &'static str, width: Constraint) -> Column {
         name,
         width,
         namespace_col: false,
+    }
+}
+
+impl Column {
+    /// The declared width, widened so the header fits with a sort arrow.
+    fn constraint(&self) -> Constraint {
+        let head = self.name.chars().count() as u16 + 1;
+        match self.width {
+            Constraint::Length(n) => Constraint::Length(n.max(head)),
+            w => w,
+        }
     }
 }
 
@@ -103,6 +114,16 @@ pub trait Row {
 
     fn sort_key(&self, col: usize) -> SortKey<'_>;
 
+    /// Column indices to hide first, in order, when the table is too
+    /// narrow. Columns not listed are dropped right to left after these,
+    /// except the first and `Fill` columns.
+    fn drop_order() -> &'static [usize]
+    where
+        Self: Sized,
+    {
+        &[]
+    }
+
     /// Whole-row style, e.g. dim a terminating pod.
     fn style(&self) -> Style {
         Style::default()
@@ -115,6 +136,36 @@ pub trait Row {
     {
         (0..Self::columns().len()).any(|i| contains_ci(&self.cell(i).to_string(), needle))
     }
+}
+
+/// Hide columns until the shown ones fit in `width` (outer, with borders):
+/// first `drop` in order, then the rest right to left, never the first
+/// column or a `Fill` one. `Fill` columns count as `min_fill` wide.
+pub fn fit(cols: &[Column], mut show: Vec<bool>, drop: &[usize], width: u16) -> Vec<bool> {
+    const MIN_FILL: u16 = 24;
+    let w = |c: &Column| match c.constraint() {
+        Constraint::Length(n) | Constraint::Max(n) | Constraint::Min(n) => n,
+        _ => MIN_FILL,
+    };
+    let need = |show: &[bool]| {
+        let (n, sum) = cols
+            .iter()
+            .zip(show)
+            .filter(|(_, s)| **s)
+            .fold((0u16, 0u16), |(n, s), (c, _)| (n + 1, s + w(c)));
+        // borders + highlight symbol + 2-col spacing
+        sum + 3 + 2 * n.saturating_sub(1)
+    };
+    let rest = (1..cols.len())
+        .rev()
+        .filter(|&i| !matches!(cols[i].width, Constraint::Fill(_)));
+    for i in drop.iter().copied().chain(rest) {
+        if need(&show) <= width {
+            break;
+        }
+        show[i] = false;
+    }
+    show
 }
 
 pub fn contains_ci(hay: &str, needle_lower: &str) -> bool {
@@ -132,6 +183,12 @@ pub struct Table<R: Row> {
     sort_desc: bool,
     filter: String,
     editing: bool,
+    /// Outer width from the last `set_area`, for column fitting.
+    width: u16,
+    /// Hide NAMESPACE columns (the view is scoped to one namespace).
+    pub hide_ns: bool,
+    /// Columns the owner never wants shown here, by name.
+    pub hide: &'static [&'static str],
     pub loading: bool,
     pub error: Option<String>,
 }
@@ -148,6 +205,9 @@ impl<R: Row> Table<R> {
             sort_desc,
             filter: String::new(),
             editing: false,
+            width: u16::MAX,
+            hide_ns: false,
+            hide: &[],
             loading: true,
             error: None,
         }
@@ -167,29 +227,28 @@ impl<R: Row> Table<R> {
         self.clamp();
     }
 
+    /// Forget all rows and show "loading…", e.g. when the watch restarts
+    /// for another namespace, so old rows never show under the new title.
+    pub fn reset(&mut self) {
+        self.rows.clear();
+        self.view.clear();
+        self.loading = true;
+        self.error = None;
+        self.clamp();
+    }
+
     pub fn selected(&self) -> Option<&R> {
         self.view.get(self.sel).map(|&i| &self.rows[i])
-    }
-
-    pub fn rows(&self) -> &[R] {
-        &self.rows
-    }
-
-    pub fn len(&self) -> usize {
-        self.view.len()
     }
 
     pub fn editing(&self) -> bool {
         self.editing
     }
 
-    pub fn filter(&self) -> &str {
-        &self.filter
-    }
-
     /// The body area this table will render into (including borders).
     pub fn set_area(&mut self, area: Rect) {
         self.height = area.height.saturating_sub(3).max(1) as usize;
+        self.width = area.width;
         self.clamp();
     }
 
@@ -279,18 +338,35 @@ impl<R: Row> Table<R> {
                 self.refresh();
                 self.clamp();
             }
-            KeyCode::Char('>') => self.set_sort(
-                (self.sort_col + 1) % R::columns().len().max(1),
-                self.sort_desc,
-            ),
-            KeyCode::Char('<') => {
-                let n = R::columns().len().max(1);
-                self.set_sort((self.sort_col + n - 1) % n, self.sort_desc);
-            }
+            // Cycle through visible columns only: sorting by a hidden one
+            // would reorder rows with no arrow to say why.
+            KeyCode::Char('>') => self.cycle_sort(1),
+            KeyCode::Char('<') => self.cycle_sort(-1),
             KeyCode::Char('!') => self.set_sort(self.sort_col, !self.sort_desc),
             _ => return false,
         }
         true
+    }
+
+    /// Which columns show at `width`: owner/namespace hiding, then fitting.
+    fn shown(&self, width: u16) -> Vec<bool> {
+        let cols = R::columns();
+        let base = cols
+            .iter()
+            .map(|c| !(self.hide_ns && c.namespace_col) && !self.hide.contains(&c.name))
+            .collect();
+        fit(cols, base, R::drop_order(), width)
+    }
+
+    fn cycle_sort(&mut self, step: isize) {
+        let shown = self.shown(self.width);
+        let n = shown.len() as isize;
+        let next = (1..=n)
+            .map(|i| (self.sort_col as isize + step * i).rem_euclid(n) as usize)
+            .find(|&c| shown[c]);
+        if let Some(c) = next {
+            self.set_sort(c, self.sort_desc);
+        }
     }
 
     fn set_sort(&mut self, col: usize, desc: bool) {
@@ -305,26 +381,13 @@ impl<R: Row> Table<R> {
         self.clamp();
     }
 
-    /// Render with a rounded border titled `title`. `namespaced` hides
-    /// NAMESPACE columns.
-    pub fn render(&self, f: &mut Frame, area: Rect, title: Line<'_>, namespaced: bool) {
-        self.render_cols(f, area, title, |_, c| !(namespaced && c.namespace_col));
-    }
-
-    /// Like [`render`](Self::render), but `show(index, column)` picks the
-    /// visible columns, e.g. to drop low-priority ones on narrow terminals.
-    pub fn render_cols(
-        &self,
-        f: &mut Frame,
-        area: Rect,
-        title: Line<'_>,
-        show: impl Fn(usize, &Column) -> bool,
-    ) {
-        let cols: Vec<(usize, &Column)> = R::columns()
-            .iter()
-            .enumerate()
-            .filter(|(i, c)| show(*i, c))
-            .collect();
+    /// Render with a rounded border titled `title`, showing the columns
+    /// that aren't hidden and fit.
+    pub fn render(&self, f: &mut Frame, area: Rect, title: Line<'_>) {
+        let all = R::columns();
+        let shown = self.shown(area.width);
+        let cols: Vec<(usize, &Column)> =
+            all.iter().enumerate().filter(|(i, _)| shown[*i]).collect();
 
         let mut title_spans = title.spans;
         title_spans.push(Span::styled(
@@ -360,13 +423,16 @@ impl<R: Row> Table<R> {
             TRow::new(cols.iter().map(|(ci, _)| Cell::from(r.cell(*ci)))).style(r.style())
         });
 
-        let widths: Vec<Constraint> = cols.iter().map(|(_, c)| c.width).collect();
+        let widths: Vec<Constraint> = cols.iter().map(|(_, c)| c.constraint()).collect();
         let table = TTable::new(body, widths)
             .header(header)
             .block(block)
             .column_spacing(2)
             .row_highlight_style(theme::selected())
-            .highlight_symbol(Span::styled("▌", theme::fg(theme::ACCENT)));
+            .highlight_symbol(Span::styled("▌", theme::fg(theme::ACCENT)))
+            // Reserve the symbol column even when empty, so the header
+            // doesn't shift when the first row arrives.
+            .highlight_spacing(HighlightSpacing::Always);
         let mut state = TableState::new()
             .with_selected((!self.view.is_empty()).then(|| self.sel - self.offset));
         f.render_stateful_widget(table, area, &mut state);
