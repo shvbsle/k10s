@@ -308,10 +308,22 @@ impl<R: Row> Table<R> {
     /// Render with a rounded border titled `title`. `namespaced` hides
     /// NAMESPACE columns.
     pub fn render(&self, f: &mut Frame, area: Rect, title: Line<'_>, namespaced: bool) {
+        self.render_cols(f, area, title, |_, c| !(namespaced && c.namespace_col));
+    }
+
+    /// Like [`render`](Self::render), but `show(index, column)` picks the
+    /// visible columns, e.g. to drop low-priority ones on narrow terminals.
+    pub fn render_cols(
+        &self,
+        f: &mut Frame,
+        area: Rect,
+        title: Line<'_>,
+        show: impl Fn(usize, &Column) -> bool,
+    ) {
         let cols: Vec<(usize, &Column)> = R::columns()
             .iter()
             .enumerate()
-            .filter(|(_, c)| !(namespaced && c.namespace_col))
+            .filter(|(i, c)| show(*i, c))
             .collect();
 
         let mut title_spans = title.spans;

@@ -3154,6 +3154,7 @@ dependencies = [
  "clap",
  "crossterm",
  "futures",
+ "http",
  "jiff",
  "k8s-openapi",
  "kube",

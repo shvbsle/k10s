@@ -4,6 +4,7 @@ pub mod cluster;
 pub mod describe;
 pub mod fleet;
 pub mod logs;
+pub mod node;
 pub mod pods;
 pub mod resource;
 pub mod yaml;

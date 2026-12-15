@@ -262,7 +262,7 @@ pub fn kubectl(ctx: &Ctx) -> Command {
     c
 }
 
-fn kubectl_edit<K: Resource<DynamicType = ()>>(ctx: &Ctx, obj: &K) -> Command {
+pub fn kubectl_edit<K: Resource<DynamicType = ()>>(ctx: &Ctx, obj: &K) -> Command {
     let mut c = kubectl(ctx);
     c.arg("edit").arg(format!(
         "{}/{}",

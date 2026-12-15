@@ -3,6 +3,7 @@
 
 pub mod format;
 pub mod gpu;
+pub mod kitty;
 pub mod pod;
 pub mod quantity;
 pub mod watch;
