@@ -75,7 +75,7 @@ impl EventRow {
 
 const EVENT_COLUMNS: &[Column] = &[
     ns_col(),
-    col("LAST SEEN", Length(9)),
+    col("LAST SEEN", Length(10)),
     col("TYPE", Length(7)),
     col("REASON", Max(24)),
     col("OBJECT", Max(40)),
