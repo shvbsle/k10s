@@ -160,7 +160,8 @@ impl Kind for ServicesKind {
     }
 
     fn on_key(&self, row: &ServiceRow, key: KeyEvent, ctx: &Ctx) -> Option<Action> {
-        (key.code == KeyCode::Enter).then(|| open_pods(&row.namespace, row.selector.clone(), row.name.clone(), ctx))
+        (key.code == KeyCode::Enter)
+            .then(|| open_pods(&row.namespace, row.selector.clone(), row.name.clone(), ctx))
     }
 }
 

@@ -76,10 +76,6 @@ impl ViewTx {
     pub fn send<T: Any + Send>(&self, payload: T) -> bool {
         self.tx.send(Msg::View(self.id, Box::new(payload))).is_ok()
     }
-
-    pub fn toast(&self, level: Level, text: impl Into<String>) {
-        let _ = self.tx.send(Msg::Toast(level, text.into()));
-    }
 }
 
 /// Background tasks owned by a view. Dropping this aborts them all.
@@ -114,8 +110,6 @@ pub enum Action {
     /// Key was not handled; the app applies defaults (Esc pops).
     Unhandled,
     Push(Box<dyn View>),
-    Pop,
-    Quit,
     /// Run a `:` command as if the user typed it (e.g. `ns kube-system`).
     Command(String),
     /// Leave the TUI, run an interactive process (exec, edit), come back.

@@ -244,7 +244,10 @@ impl View for PodLogsView {
                 let mut items = l.items;
                 // Training ranks read better as rank-N than as pod hashes.
                 let rank = |p: &Pod| -> Option<u32> {
-                    p.labels().get("batch.kubernetes.io/job-completion-index")?.parse().ok()
+                    p.labels()
+                        .get("batch.kubernetes.io/job-completion-index")?
+                        .parse()
+                        .ok()
                 };
                 items.sort_by_key(|p| (rank(p), p.name_any()));
                 items

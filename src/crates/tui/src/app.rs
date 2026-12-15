@@ -282,8 +282,6 @@ impl App {
             Action::None => {}
             Action::Unhandled => {}
             Action::Push(v) => self.push(v),
-            Action::Pop => self.pop_or_quit(),
-            Action::Quit => self.quit = true,
             Action::Command(c) => self.run_command(&c),
             Action::Confirm(c) => self.mode = Mode::Confirm(c),
             Action::Suspend(c) => return Some(c),
