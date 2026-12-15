@@ -50,6 +50,8 @@ pub struct App {
     server: Result<String, String>,
     history: Vec<String>,
     history_pos: usize,
+    /// Tab cycling: the typed prefix and the index of the candidate shown.
+    tab: Option<(String, usize)>,
     /// Namespaces, for `:ns <tab>` completion.
     namespaces: Option<Store<Namespace>>,
     app_tasks: Tasks,
@@ -76,6 +78,7 @@ impl App {
             server: Err("connecting…".into()),
             history: Vec::new(),
             history_pos: 0,
+            tab: None,
             namespaces: None,
             app_tasks: Tasks::default(),
             body: Rect::default(),
@@ -300,6 +303,9 @@ impl App {
     }
 
     fn on_command_key(&mut self, mut input: String, key: KeyEvent) {
+        if !matches!(key.code, KeyCode::Tab | KeyCode::Right) {
+            self.tab = None;
+        }
         match key.code {
             KeyCode::Esc => return,
             KeyCode::Enter => {
@@ -312,9 +318,19 @@ impl App {
                 return;
             }
             KeyCode::Tab | KeyCode::Right => {
-                if let Some(s) = self.complete(&input) {
-                    input = s;
+                // Repeated Tab cycles through every candidate for what was
+                // typed, e.g. `:ns k` -> k10s, kube-node-lease, kube-public...
+                let (prefix, i) = match self.tab.take() {
+                    Some((p, i)) if self.candidates(&p).get(i) == Some(&input) => (p, i + 1),
+                    _ => (input.clone(), 0),
+                };
+                let c = self.candidates(&prefix);
+                if !c.is_empty() {
+                    input = c[i % c.len()].clone();
+                    self.tab = Some((prefix, i % c.len()));
                 }
+                self.mode = Mode::Command(input);
+                return;
             }
             KeyCode::Up if self.history_pos > 0 => {
                 self.history_pos -= 1;
@@ -520,6 +536,7 @@ impl App {
         if let Mode::Command(input) = &self.mode {
             let ghost = self
                 .complete(input)
+                .filter(|_| !input.is_empty())
                 .and_then(|c| c.strip_prefix(input.as_str()).map(String::from))
                 .unwrap_or_default();
             let line = Line::from(vec![
