@@ -419,10 +419,13 @@ impl App {
                         self.open_root((cmd.make)());
                     }
                 }
-                None => self.toast(
-                    Level::Error,
-                    format!("unknown command :{head}  (? for help)"),
-                ),
+                // Anything else is looked up as an API resource (CRDs too).
+                None => {
+                    if let Some(ns) = arg {
+                        self.set_namespace(ns);
+                    }
+                    self.open_root(Box::new(views::generic::GenericView::new(head)));
+                }
             },
         }
     }
@@ -584,10 +587,11 @@ impl App {
                 lines.extend(hints.iter().map(|(k, v)| keyline(k, v)));
             }
         }
-        lines.push(Line::default());
-        lines.push(section("commands"));
+        // Commands go in a second column when one column won't fit.
+        let left = lines;
+        let mut lines = vec![section("commands")];
         for c in views::COMMANDS {
-            lines.push(keyline(&format!(":{}", c.names.join(" :")), c.about));
+            lines.push(keyline(&alias_key(c.names), c.about));
         }
         lines.push(keyline(
             ":ns [name|all]",
@@ -595,21 +599,33 @@ impl App {
         ));
         lines.push(keyline(":ctx [name]", "switch context / list contexts"));
         lines.push(keyline(":<view> <ns>", "open a view in a namespace"));
+        lines.push(keyline(":<resource>", "any resource or CRD (:nodepools)"));
         lines.push(keyline(":quit", "quit"));
 
-        let h = (lines.len() as u16 + 2).min(area.height);
-        let r = centered(area, 64, h);
+        let one_col = left.len() + 1 + lines.len() + 2 <= area.height as usize;
+        let (columns, w) = if one_col {
+            let mut all = left;
+            all.push(Line::default());
+            all.extend(lines);
+            (vec![all], 64)
+        } else {
+            (vec![left, lines], 128)
+        };
+        let tallest = columns.iter().map(Vec::len).max().unwrap_or(0);
+        let r = centered(area, w, (tallest as u16 + 2).min(area.height));
         f.render_widget(Clear, r);
-        f.render_widget(
-            Paragraph::new(lines).block(
-                Block::bordered()
-                    .border_type(BorderType::Rounded)
-                    .border_style(theme::fg(theme::ACCENT))
-                    .title(Span::styled(" help ", theme::bold(theme::ACCENT)))
-                    .style(Style::new().bg(theme::PANEL_BG)),
-            ),
-            r,
-        );
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(theme::fg(theme::ACCENT))
+            .title(Span::styled(" help ", theme::bold(theme::ACCENT)))
+            .style(Style::new().bg(theme::PANEL_BG));
+        let inner = block.inner(r);
+        f.render_widget(block, r);
+        let n = columns.len() as u32;
+        let cells = Layout::horizontal((0..n).map(|_| Constraint::Ratio(1, n))).split(inner);
+        for (col, cell) in columns.into_iter().zip(cells.iter()) {
+            f.render_widget(Paragraph::new(col), *cell);
+        }
     }
 }
 
@@ -619,6 +635,21 @@ fn program(cmd: &std::process::Command) -> String {
 
 fn section(title: &str) -> Line<'static> {
     Line::from(Span::styled(format!(" {title}"), theme::bold(theme::FG)))
+}
+
+/// `:name :alias ...`, as many aliases as fit the key column.
+fn alias_key(names: &[&str]) -> String {
+    let mut key = String::new();
+    for n in names {
+        if key.is_empty() || key.len() + n.len() + 2 <= 20 {
+            if !key.is_empty() {
+                key.push(' ');
+            }
+            key.push(':');
+            key.push_str(n);
+        }
+    }
+    key
 }
 
 fn keyline(k: &str, v: &str) -> Line<'static> {

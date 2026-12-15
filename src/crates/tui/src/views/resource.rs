@@ -69,6 +69,11 @@ pub trait Kind: Send + 'static {
         None
     }
 
+    /// What `y` and `d` show. Override to hide fields (secret values).
+    fn value(&self, obj: &Self::K) -> serde_json::Value {
+        to_value(obj)
+    }
+
     /// Cluster-scoped kinds (nodes, namespaces) return false: they ignore
     /// the namespace and keep the NAMESPACE column hidden.
     fn namespaced(&self) -> bool {
@@ -99,11 +104,11 @@ impl<T: Kind> ResourceView<T> {
         Some(match key.code {
             KeyCode::Char('y') => Action::Push(Box::new(YamlView::new(
                 display_name(&**obj),
-                to_value(&**obj),
+                self.kind.value(obj),
             ))),
             KeyCode::Char('d') if !ctrl => Action::Push(Box::new(DescribeView::new(
                 T::K::kind(&()).to_string(),
-                to_value(&**obj),
+                self.kind.value(obj),
             ))),
             KeyCode::Char('e') => Action::Suspend(kubectl_edit(ctx, &**obj)),
             KeyCode::Char('d') if ctrl => self.confirm_delete(obj, ctx),

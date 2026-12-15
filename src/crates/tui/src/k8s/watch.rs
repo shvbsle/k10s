@@ -30,7 +30,23 @@ pub fn reflect<K>(api: Api<K>, config: watcher::Config, tx: ViewTx, tasks: &mut 
 where
     K: Resource<DynamicType = ()> + Clone + DeserializeOwned + Debug + Send + Sync + 'static,
 {
-    let (reader, writer) = reflector::store();
+    reflect_dyn(api, config, (), tx, tasks)
+}
+
+/// [`reflect`] for dynamically typed objects (`DynamicObject` + `ApiResource`).
+pub fn reflect_dyn<K>(
+    api: Api<K>,
+    config: watcher::Config,
+    dyntype: K::DynamicType,
+    tx: ViewTx,
+    tasks: &mut Tasks,
+) -> Store<K>
+where
+    K: Resource + Clone + DeserializeOwned + Debug + Send + Sync + 'static,
+    K::DynamicType: Clone + Eq + std::hash::Hash + Send + Sync,
+{
+    let writer = reflector::store::Writer::new(dyntype);
+    let reader = writer.as_reader();
     tasks.spawn(async move {
         let stream = reflect_stream(writer, watcher::watcher(api, config).default_backoff());
         futures::pin_mut!(stream);
