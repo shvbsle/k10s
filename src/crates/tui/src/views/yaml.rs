@@ -87,6 +87,7 @@ impl View for YamlView {
             ("n/N", "next/prev"),
             ("w", "wrap"),
             ("#", "line numbers"),
+            ("h/l", "pan"),
         ]
     }
 

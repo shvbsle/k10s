@@ -610,6 +610,7 @@ impl App {
             ("ctrl-c", "quit"),
             ("j k ↑ ↓", "move"),
             ("g G", "top / bottom"),
+            ("space ^f ^b", "page down / up"),
             ("/", "filter or search"),
             ("< > !", "sort column / reverse"),
         ];

@@ -490,6 +490,7 @@ impl View for LogsView {
             h.push(("p", "previous"));
         }
         h.push(("^s", "save"));
+        h.push(("h/l", "pan"));
         h
     }
 
