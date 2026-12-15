@@ -156,7 +156,7 @@ impl<T: Kind> View for ResourceView<T> {
 
     fn start(&mut self, ctx: &Ctx, tx: ViewTx) {
         self.tasks = Tasks::default();
-        self.table.loading = true;
+        self.table.reset();
         let ns = if self.kind.namespaced() {
             ctx.namespace.as_deref()
         } else {

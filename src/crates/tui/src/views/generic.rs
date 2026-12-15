@@ -400,7 +400,7 @@ impl View for GenericView {
 
     fn start(&mut self, ctx: &Ctx, tx: ViewTx) {
         self.tasks = Tasks::default();
-        self.table.loading = true;
+        self.table.reset();
         let ns = ctx.namespace.clone();
         if self.api.is_some() {
             return self.watch(ctx.client.clone(), ns, tx);

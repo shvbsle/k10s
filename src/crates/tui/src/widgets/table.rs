@@ -207,6 +207,16 @@ impl<R: Row> Table<R> {
         self.clamp();
     }
 
+    /// Forget all rows and show "loading…", e.g. when the watch restarts
+    /// for another namespace, so old rows never show under the new title.
+    pub fn reset(&mut self) {
+        self.rows.clear();
+        self.view.clear();
+        self.loading = true;
+        self.error = None;
+        self.clamp();
+    }
+
     pub fn selected(&self) -> Option<&R> {
         self.view.get(self.sel).map(|&i| &self.rows[i])
     }
