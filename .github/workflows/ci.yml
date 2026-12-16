@@ -25,7 +25,8 @@ jobs:
         with:
           components: rust-src
       - uses: Swatinem/rust-cache@v2
-      - run: cargo install bpf-linker
+      # 0.11+ needs a system LLVM 23; 0.10.x uses the toolchain's LLVM.
+      - run: cargo install bpf-linker --version 0.10.4 --locked
       - name: Build BPF program
         run: cd src/crates/kitty-ebpf && cargo +nightly build --release
       - run: cargo +stable fmt --check
@@ -41,7 +42,8 @@ jobs:
         with:
           components: rust-src
       - uses: Swatinem/rust-cache@v2
-      - run: cargo install bpf-linker
+      # 0.11+ needs a system LLVM 23; 0.10.x uses the toolchain's LLVM.
+      - run: cargo install bpf-linker --version 0.10.4 --locked
       - name: Build BPF program
         run: cd src/crates/kitty-ebpf && cargo +nightly build --release
       - run: cargo build --release -p kitty
