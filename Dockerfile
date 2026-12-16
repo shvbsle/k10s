@@ -1,6 +1,6 @@
 FROM rust:bookworm AS builder
 WORKDIR /build
-RUN rustup toolchain install nightly --component rust-src && cargo install bpf-linker
+RUN rustup toolchain install nightly --component rust-src && cargo install bpf-linker --version 0.10.4 --locked
 COPY Cargo.toml Cargo.lock ./
 COPY src/ src/
 RUN cd src/crates/kitty-ebpf && cargo +nightly build --release

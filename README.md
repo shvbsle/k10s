@@ -83,16 +83,43 @@ curl -s http://localhost:9100/metrics | grep net.tcp_rtt_us
 
 If your training pods have `KITTY_WATCH=1` set, you should see per-rank RTT values. If not, you'll still see GPU metrics (`gpu.sm_utilization`, `gpu.power_draw_watts`, etc.) for all GPUs on the node.
 
+## k10s (the TUI)
+
+```bash
+cargo install --git https://github.com/shvbsle/k10s tui   # installs the `k10s` binary
+k10s                        # current kubeconfig context, all namespaces
+k10s --context prod -n ml   # pick context / namespace
+k10s -c "jobs ml"           # start on any view
+```
+
+It lands on the **fleet**: every node with its GPU allocation, and if kitty is installed, live SM utilisation, memory, temperature and power per node. Allocated-but-idle GPUs show up as `IDLE n`, unallocated ones as `FREE n`, and a training rank whose RTT is 3× its job's median gets called out at the top. `⏎` on a node shows per-GPU history, its ranks and its pods.
+
+Without kitty it still works as a fast, k9s-style cluster browser: pods, containers, deployments, statefulsets, daemonsets, jobs (`l` streams every rank's logs interleaved), services, events, configmaps, secrets (values masked), and any CRD by name (`:pytorchjobs`, `:nodepools`).
+
+| Key | What |
+|-----|------|
+| `:` | command palette, `⇥` completes (`:ns ml`, `:ctx`, `:pods kube-system`, `:ns ml; jobs`) |
+| `⏎` / `esc` | drill in / back |
+| `/` | filter (tables) or search (yaml, describe, logs) |
+| `<` `>` `!` | sort column / reverse |
+| `l` `s` | logs / shell |
+| `d` `y` `e` | describe / yaml / edit |
+| `ctrl-d` | delete (asks first) |
+| `?` | every key for the current view |
+
+No GPUs handy? `hack/kind/setup.sh` builds a kind cluster with fake GPUs, GPU workloads (busy, idle, crashlooping) and a fake kitty, so every view has something to show.
+
 ## Project Structure
 
 ```
 src/crates/
 ├── kitty/         # daemonset agent (GPU, network, eBPF collectors)
 ├── kitty-ebpf/    # BPF kernel program (tcp_rtt_estimator kprobe)
-├── tui/           # tui duh
+├── tui/           # the k10s TUI (binary: k10s)
 └── e2e/           # End-to-end tests
 charts/
 └── kitty/         # Helm chart
+hack/kind/         # local fake-GPU test cluster
 ```
 
 ## Documentation
@@ -110,5 +137,5 @@ Apache 2.0. See [LICENSE](LICENSE) for details.
 There was a vibe-coded go-version of the TUI. Still available for use here:
 https://github.com/shvbsle/k10s/tree/archive/go-v0.4.0
 
-It became unmaintainable so I've archived that branch and decided to hand-write this TUI again from scratch in Rust.
+It became unmaintainable so I've archived that branch and rewrote the TUI from scratch in Rust, this time with the architecture decided up front (see [STEERING.md](STEERING.md)): views are types, rows are typed structs, background tasks only send messages, rendering is pure.
 I speak more about it here: [Blog: I'm going back to writing code by hand](https://blog.k10s.dev/im-going-back-to-writing-code-by-hand/)

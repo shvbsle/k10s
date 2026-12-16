@@ -5,13 +5,14 @@
 ```bash
 cargo build                    # Build all crates
 cargo build -p kitty           # Build agent only
-cargo build -p tui             # Build TUI only
+cargo build -p tui             # Build TUI only (cargo test -p tui / clippy -p tui need no BPF toolchain)
 cargo build -p e2e             # Build e2e only
 cargo clippy -- -D warnings    # Lint (must pass before commit)
 cargo fmt --check              # Format check
 cargo test                     # Run all tests
 cargo run -p kitty             # Run agent
-cargo run -p tui               # Run TUI
+cargo run -p tui               # Run TUI (binary: k10s)
+hack/kind/setup.sh             # Local fake-GPU cluster for the TUI
 cargo run -p e2e               # Run e2e tests
 cargo build --release          # Optimized release build
 ```
